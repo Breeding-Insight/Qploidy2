@@ -21,7 +21,9 @@ written  # invisible data.frame: batch, n_samples, by_window_file, by_marker_fil
 b1 <- read_hmm_CN(written$by_marker_file[1], written$by_window_file[1], written$params_file[1])
 ```
 
-Rules for `batches`: a sample in more than one batch is an error; object samples not listed in any batch are **not written** (warning); listed samples absent from the object are ignored (warning). If both arguments are given, `batches` wins. Batches read back separately can be recombined with `merge_qploidy_data()`.
+Rules for `batches`: a sample in more than one batch is an error; object samples not listed in any batch are **not written** (warning); listed samples absent from the object are ignored (warning). If both arguments are given, `batches` wins.
+
+To recombine HMM batches, use `merge_qploidy_datas(qploidy_list = std_batches, hmm_list = hmm_batches)`. Retain one matching `qploidy_standardization` object per batch in `std_batches`, subset to that batch's samples. The three HMM output files do not contain these standardization objects.
 
 ## Full tables
 
@@ -33,7 +35,7 @@ write.csv(final_res$by_marker, "CN_by_marker.csv")
 ## Karyotype notation
 
 ```r
-k_not <- karyotype_notation(dosages)
+k_not <- karyotype_notation(final_res)
 head(k_not)
 # Columns: SampleName, Ploidy, ChrID, ChrCN, Segment (ISCN-inspired notation)
 # With sex_system set (stored in the HMM params or passed here): Sex, SexChr,

@@ -1,3 +1,11 @@
+# Qploidy2 1.27.1
+
+* `read_hmm_CN()` now reads the `.csv.gz` files written by `write_hmm_CN()` without the `R.utils` package. Before, `data.table::fread()` stopped with an error asking to install `R.utils`.
+* `hmm_estimate_CN_multi()` now runs without a cluster when `n_cores = 1`. Results are unchanged.
+* `hmm_estimate_CN_multi()` and `call_hmm_dosages()` now pass the session's library paths to PSOCK workers (the default on Windows). Before, the workers could fail with "there is no package called 'Qploidy2'" when the package was installed outside the default library, for example while R CMD build rebuilt the vignette on Windows.
+* `CN_reliability` (`rel_baf_agree`): a call contradicted by BAFs that sit exactly on the peaks of another copy number (zero dispersion, e.g. BAFs repeating 0.25/0.5/0.75 against a CN3 call) now drops to `conflict_prior`. Before, the infinite evidence was treated as undefined and the call kept full agreement (1).
+* `hmm_estimate_CN()`, `hmm_estimate_CN_nQuack()` and `hmm_estimate_CN_multi()` now warn when `sex_min_depth` is lower than the `min.depth` used in `standardize()`. `standardize()` sets depth below `min.depth` to missing, and missing depth counts as uncovered when scoring Y/W presence, so Y/W markers with depth between the two thresholds were silently scored as absent, which could change the inferred sex. Results are unchanged; set `sex_min_depth` >= `min.depth` or standardize with a lower `min.depth`. `hmm_estimate_CN_multi()` reports this warning once instead of once per sample.
+
 # Qploidy2 1.27.0
 
 * Add tutorial explaining sex determination features
@@ -6,7 +14,6 @@
 * Organize skills to optmize token usage
 * Add percentage of removed datapoints by depth filtering in print.standardization
 * Add Qploidy2 version to generated VCF header by export_VCF
-* `read_hmm_CN()` now reads the `.csv.gz` files written by `write_hmm_CN()` without the `R.utils` package. Before, `data.table::fread()` stopped with an error asking to install `R.utils`.
 
 # Qploidy2 1.26.1
 

@@ -796,7 +796,9 @@ call_BAF_nQuack_dosages <- function(baf_vec,
 #'   \code{NULL}.
 #' @param sex_min_depth Numeric. Depth (\code{R}) above which a Y/W-specific
 #'   marker counts as covered. Y/W presence is scored from raw depth before any
-#'   filtering; see \code{\link{hmm_estimate_CN}}. Default \code{6}.
+#'   filtering; see \code{\link{hmm_estimate_CN}}. A warning is given when it
+#'   is lower than the \code{min.depth} used in \code{\link{standardize}}.
+#'   Default \code{6}.
 #' @param sex_min_markers Integer. Minimum number of covered Y/W-specific
 #'   markers for Y/W to be considered present. Stored with the score in
 #'   \code{params$sex_het_depth}. Default \code{2}.
@@ -935,6 +937,7 @@ hmm_estimate_CN_nQuack <- function(
 
   # Y/W presence from raw depth, before chromosome/marker filters drop the
   # Y/W-specific markers (they have no z/BAF in single-sex standardizations)
+  .warn_sex_min_depth(qploidy_standarize_result, sex_system, sex_chr, sex_min_depth)
   sex_het_depth <- .sex_het_depth(d, sex_system, sex_chr, sex_min_depth, sex_min_markers)
 
   # Subset to requested chromosomes

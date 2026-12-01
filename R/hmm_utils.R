@@ -23,6 +23,27 @@ globalVariables(c(
   invisible(NULL)
 }
 
+# standardize(min.depth) sets R below min.depth to NA, and .sex_het_depth()
+# counts NA depth as uncovered. With sex_min_depth < min.depth, Y/W markers with
+# depth between the two are scored as absent, so Y/W presence can be missed.
+.warn_sex_min_depth <- function(std_obj, sex_system, sex_chr, sex_min_depth) {
+  het <- switch(sex_system, XY = "Y", ZW = "W", NULL)
+  if (is.null(het) || is.null(sex_chr[[het]]) || is.null(std_obj)) return(invisible(NULL))
+  min_depth <- suppressWarnings(as.numeric(std_obj$info["min.depth"]))
+  if (length(min_depth) == 1 && is.finite(min_depth) && sex_min_depth < min_depth) {
+    msg <- sprintf(paste0(
+      "`sex_min_depth` (%s) is lower than the `min.depth` (%s) used in standardize(). ",
+      "Depth below %s was set to missing and counts as uncovered, so %s markers with ",
+      "depth above %s but below %s are not counted and %s presence may be missed. ",
+      "Set `sex_min_depth` >= %s or standardize with a lower `min.depth`."),
+      sex_min_depth, min_depth, min_depth, het, sex_min_depth, min_depth, het, min_depth)
+    # same for every sample: hmm_estimate_CN_multi() reports it once
+    warning(structure(class = c("qploidy_shared_warning", "warning", "condition"),
+                      list(message = msg, call = NULL)))
+  }
+  invisible(NULL)
+}
+
 # Presence of the heterogametic sex chromosome (Y for XY, W for ZW) from depth.
 # Y/W-specific markers have no reference clusters in single-sex standardizations,
 # so their CN cannot be called; presence is scored from raw depth (R) instead.
@@ -319,10 +340,11 @@ worker <- function(sid, obj, dots, data = NULL, geno.pos = NULL, use_values = c(
       NULL
     }),
     warning = function(w) {
-      collected_warnings <<- c(
-        collected_warnings,
+      # warnings about settings shared by all samples are kept without the
+      # sample prefix, so hmm_estimate_CN_multi() reports them once
+      msg <- if (inherits(w, "qploidy_shared_warning")) conditionMessage(w) else
         sprintf("[Sample '%s'] %s", sid, conditionMessage(w))
-      )
+      collected_warnings <<- c(collected_warnings, msg)
       invokeRestart("muffleWarning")
     }
   )

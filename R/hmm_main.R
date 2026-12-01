@@ -53,7 +53,7 @@ if (getRversion() >= "2.15.1") utils::globalVariables(c("ll_em", "ll_hist"))
 #' @param hom_z_sigma_inflate Numeric >= 1. Two-tier correction for reference-bias-driven z elevation in windows with no BAF support (\code{w_baf == 0}). (1) During decoding: sigma is multiplied by this factor for \code{w_baf == 0} windows, widening the z-emission. (2) Post-decoding override: for chromosomes where \emph{every} window has \code{w_baf == 0}, the chromosome mean z is compared to the sample-baseline mu; if the deviation is within \code{hom_z_sigma_inflate * sigma} the entire chromosome is overridden to the sample-mode CN (reference bias); larger deviations keep the decoded CN (genuine change). Default \code{1.5}. Set to \code{1} to disable both corrections.
 #' @param sex_system Character. Sex-determination system of the species: \code{"none"} (default, all chromosomes treated as autosomes), \code{"XY"}, \code{"ZW"}, \code{"X0"}, or \code{"haplodiploid"} (see \code{\link{karyotype_notation}} for how sex is inferred in each system). It does not change the HMM; it is stored in \code{params} so that \code{\link{karyotype_notation}}, \code{\link{plot_karyotype}}, and \code{\link{count_types}} use it by default.
 #' @param sex_chr Named list mapping sex-chromosome groups to chromosome IDs in the data, e.g. \code{list(X = "ChrX", Y = "ChrY", PAR = "ChrX_PAR")}. Allowed names: \code{X}, \code{Y}, \code{PAR} for \code{"XY"}; \code{Z}, \code{W}, \code{PAR} for \code{"ZW"}; \code{X} for \code{"X0"}; not used for \code{"none"} or \code{"haplodiploid"}. \code{X}/\code{Z} and \code{Y}/\code{W} hold markers specific to that chromosome; \code{PAR} holds pseudoautosomal markers. For \code{"XY"}/\code{"ZW"}, \code{Y} (or \code{W}) or both \code{X} (or \code{Z}) and \code{PAR} are required. Stored in \code{params} together with \code{sex_system}. Default \code{NULL}.
-#' @param sex_min_depth Numeric. For \code{"XY"}/\code{"ZW"} with \code{sex_chr$Y} (or \code{sex_chr$W}): a Y/W-specific marker counts as covered when its depth \code{R} is greater than this value. Y/W-specific markers are usually removed by standardization (no reference clusters when the reference set is single-sex), so presence of Y/W is scored from raw depth on all markers of those chromosomes, before any filtering (including \code{chr}). Default \code{6}.
+#' @param sex_min_depth Numeric. For \code{"XY"}/\code{"ZW"} with \code{sex_chr$Y} (or \code{sex_chr$W}): a Y/W-specific marker counts as covered when its depth \code{R} is greater than this value. Y/W-specific markers are usually removed by standardization (no reference clusters when the reference set is single-sex), so presence of Y/W is scored from raw depth on all markers of those chromosomes, before any filtering (including \code{chr}). Depth set to missing by \code{min.depth} in \code{\link{standardize}} counts as uncovered, so a warning is given when \code{sex_min_depth} is lower than that \code{min.depth}. Default \code{6}.
 #' @param sex_min_markers Integer. Minimum number of covered Y/W-specific markers (see \code{sex_min_depth}) for Y/W to be considered present. The result is stored in \code{params$sex_het_depth} (\code{n_covered}, \code{n_markers}, \code{score}, e.g. \code{"5/9"}, and \code{present}) and used by \code{\link{karyotype_notation}}, \code{\link{plot_karyotype}}, \code{\link{count_types}}, and \code{\link{compare_cn_track_summary}} to infer sex. Default \code{2}.
 #' @param rerun_overall_ploidy Logical. If \code{TRUE}, after the initial HMM run the function identifies markers whose window-level CN call disagrees with the sample-wide mode CN, removes them, and reruns \code{hmm_estimate_CN} (with \code{rerun_overall_ploidy = FALSE}) to obtain a cleaner overall ploidy estimate. Useful when a few aneuploid segments would otherwise bias the genome-wide BAF model. Default \code{FALSE}.
 #' @param recycled_obj_rerun_overall_ploidy Named list for internal use during the recursive call triggered by
@@ -256,6 +256,7 @@ hmm_estimate_CN <- function(
 
     # Y/W presence from raw depth, before chromosome/marker filters drop the
     # Y/W-specific markers (they have no z/BAF in single-sex standardizations)
+    .warn_sex_min_depth(qploidy_standarize_result, sex_system, sex_chr, sex_min_depth)
     sex_het_depth <- .sex_het_depth(d, sex_system, sex_chr, sex_min_depth, sex_min_markers)
 
     # subset to chromosomes
@@ -1356,7 +1357,7 @@ hmm_estimate_CN <- function(
 #' @param ... Additional arguments passed to hmm_estimate_CN (e.g., chr, snps_per_window, sex_system, sex_chr, etc).
 #' @return A data.frame with results for all samples, as returned by hmm_estimate_CN$by_window, combined.
 #'
-#' @importFrom parallel makeCluster parLapply stopCluster clusterExport
+#' @importFrom parallel makeCluster parLapply stopCluster clusterExport clusterCall
 #' @importFrom dplyr bind_rows
 #'
 #' @export
@@ -1414,36 +1415,50 @@ hmm_estimate_CN_multi <- function(qploidy_standarize_result = NULL,
   use_nquack <- any(nq_params %in% names(dots))
   message(sprintf("Using %s approach", if (use_nquack) "nQuack EM" else "grid"))
 
-  cl <- makeCluster(n_cores, type = parallel_type)
-  on.exit(stopCluster(cl), add = TRUE)
+  if (n_cores == 1) {
+    # no cluster needed: avoids PSOCK start-up cost and library-path issues
+    results_list <- lapply(
+      sample_ids, worker,
+      qploidy_standarize_result, dots, data, geno.pos, use_values
+    )
+  } else {
+    cl <- makeCluster(n_cores, type = parallel_type)
+    on.exit(stopCluster(cl), add = TRUE)
 
-  if (parallel_type == "PSOCK") {
-    # PSOCK workers are blank R processes: must reload packages and export symbols
-    clusterEvalQ(cl, {
-      options(warn = 1)
-      library(methods)
-      library(Qploidy2)
-      NULL
-    })
-    clusterExport(cl,
-      varlist = c(
-        "worker", "hmm_estimate_CN", "generate_baf_template",
-        "baf_log_likelihood", "logsumexp", "viterbi"
-      ),
-      envir = environment()
+    if (parallel_type == "PSOCK") {
+      # PSOCK workers are blank R processes: must reload packages and export
+      # symbols. They also start with default library paths only, so pass the
+      # parent's (e.g. the temporary library used by R CMD build/check).
+      clusterCall(cl, function(lib_paths) {
+        .libPaths(lib_paths)
+        NULL
+      }, .libPaths())
+      clusterEvalQ(cl, {
+        options(warn = 1)
+        library(methods)
+        library(Qploidy2)
+        NULL
+      })
+      clusterExport(cl,
+        varlist = c(
+          "worker", "hmm_estimate_CN", "generate_baf_template",
+          "baf_log_likelihood", "logsumexp", "viterbi"
+        ),
+        envir = environment()
+      )
+    }
+    # FORK workers inherit everything from the parent -- no export needed
+
+    results_list <- parLapply(
+      cl, sample_ids, worker,
+      qploidy_standarize_result, dots, data, geno.pos, use_values
     )
   }
-  # FORK workers inherit everything from the parent process -- no export needed
 
-  results_list <- parLapply(
-    cl, sample_ids, worker,
-    qploidy_standarize_result, dots, data, geno.pos, use_values
-  )
-
-  # Re-issue warnings collected inside workers on the main session
-  for (worker_res in results_list) {
-    for (w in worker_res$warnings) warning(w, call. = FALSE)
-  }
+  # Re-issue warnings collected inside workers on the main session, once each
+  # (warnings about shared settings carry no sample prefix, so they merge here)
+  worker_warnings <- unique(unlist(lapply(results_list, `[[`, "warnings")))
+  for (w in worker_warnings) warning(w, call. = FALSE)
   results_list <- lapply(results_list, `[[`, "result")
 
   parameters <- lapply(results_list, function(x) x$params)

@@ -327,7 +327,7 @@ call_BAF_dosages <- function(baf_vec, selected_model = NULL, bw = NULL, dist = N
 #'   probabilities; \code{NA} for dosages that exceed the CN call of that marker).
 #'   The attribute \code{"selected_models"} is a named list of
 #'   \code{selected_BAF_model} objects, one per sample.
-#' @importFrom parallel makeCluster stopCluster clusterExport clusterEvalQ parLapply mclapply
+#' @importFrom parallel makeCluster stopCluster clusterExport clusterEvalQ parLapply mclapply clusterCall
 #' @export
 call_hmm_dosages <- function(hmm_CN,
                              cn_grid = NULL,
@@ -457,6 +457,11 @@ call_hmm_dosages <- function(hmm_CN,
                           "het_range", "verbose", "max_cn_all",
                           ".resolve", ".process_sample"),
                     envir = environment())
+      # PSOCK workers start with default library paths only; pass the parent's
+      clusterCall(cl, function(lib_paths) {
+        .libPaths(lib_paths)
+        NULL
+      }, .libPaths())
       clusterEvalQ(cl, library(Qploidy2))
       res_list <- parLapply(cl, samples, .process_sample)
     }

@@ -144,6 +144,24 @@ test_that("hmm_estimate_CN, plot_cn_track, and other HMM functions work as expec
   expect_true("CN_mode" %in% names(summ))
   expect_equal(summ$CN_mode, c(2,2,4,4,4,4,4,3,3))
 
+  # PSOCK workers get the parent's library paths and match the serial run
+  if (!identical(Sys.getenv("NOT_CRAN"), "false") &&
+      requireNamespace("Qploidy2", quietly = TRUE) &&
+      nzchar(system.file(package = "Qploidy2"))) {
+    psock_samples <- unique(simu_data_standardized$data$SampleName)[1:2]
+    serial_res <- hmm_estimate_CN_multi(
+      qploidy_standarize_result = simu_data_standardized,
+      sample_ids = psock_samples, n_cores = 1, chr = 1,
+      bw = c(0.02, 0.03, 0.04, 0.06), cn_grid = c(2, 3, 4)
+    )
+    psock_res <- hmm_estimate_CN_multi(
+      qploidy_standarize_result = simu_data_standardized,
+      sample_ids = psock_samples, n_cores = 2, parallel_type = "PSOCK",
+      chr = 1, bw = c(0.02, 0.03, 0.04, 0.06), cn_grid = c(2, 3, 4)
+    )
+    expect_equal(psock_res$by_window$CN_call, serial_res$by_window$CN_call)
+  }
+
   multi_res <- hmm_estimate_CN_multi(
     qploidy_standarize_result = simu_data_standardized,
     sample_ids = "all",
@@ -452,6 +470,21 @@ test_that("hmm_estimate_CN scores Y presence from raw depth before filtering", {
   ct <- count_types(multi)
   expect_equal(ct$sex$Sex[match(c("Tetraploid1", "Tetraploid2"), ct$sex$Sample)],
                c("?", "female"))
+
+  # sex_min_depth below the standardize() min.depth: warned once, not per sample
+  st_md <- st
+  st_md$info["min.depth"] <- "30"
+  w <- character(0)
+  withCallingHandlers(
+    suppressMessages(hmm_estimate_CN_multi(
+      st_md, sample_ids = c("Tetraploid1", "Tetraploid2"), n_cores = 1, chr = chrs[1],
+      snps_per_window = 10, min_snps_per_window = 5, cn_grid = 2:4, exp_ploidy = 4,
+      verbose = FALSE, sex_system = "XY", sex_chr = sex_chr, sex_min_depth = 6)),
+    warning = function(cnd) {
+      w <<- c(w, conditionMessage(cnd))
+      invokeRestart("muffleWarning")
+    })
+  expect_equal(sum(grepl("`sex_min_depth` \\(6\\) is lower", w)), 1L)
 })
 
 test_that("prep_baf_ll neutralizes no-BAF windows and penalizes failed fits", {

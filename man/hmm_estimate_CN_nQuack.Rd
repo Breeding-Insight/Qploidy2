@@ -141,7 +141,9 @@ Stored in \code{params} together with \code{sex_system}. Default
 
 \item{sex_min_depth}{Numeric. Depth (\code{R}) above which a Y/W-specific
 marker counts as covered. Y/W presence is scored from raw depth before any
-filtering; see \code{\link{hmm_estimate_CN}}. Default \code{6}.}
+filtering; see \code{\link{hmm_estimate_CN}}. A warning is given when it
+is lower than the \code{min.depth} used in \code{\link{standardize}}.
+Default \code{6}.}
 
 \item{sex_min_markers}{Integer. Minimum number of covered Y/W-specific
 markers for Y/W to be considered present. Stored with the score in

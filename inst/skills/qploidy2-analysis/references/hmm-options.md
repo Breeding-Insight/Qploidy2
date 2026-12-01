@@ -63,7 +63,7 @@ multi_esti <- hmm_estimate_CN_multi(
 - Names: `X`, `Y`, `PAR` for `"XY"`; `Z`, `W`, `PAR` for `"ZW"`; `X` for `"X0"`; none for `"haplodiploid"`. Each element may hold several chromosome IDs.
 - `X`/`Z` and `Y`/`W` hold markers specific to that chromosome; `PAR` holds pseudoautosomal markers.
 - For `"XY"`/`"ZW"`, give `Y` (or `W`), or both `X` (or `Z`) and `PAR`. A missing group is derived from the PAR (Y = PAR − X; X = PAR − Y). When all three are given, X + Y = PAR is checked (`SexChrConsistent`).
-- Detecting Y/W absence from Y/W-specific markers requires `0` in `cn_grid`, which is only available on the grid route (array data). On sequencing data, Y-specific markers have no reads in females and drop out, so also give `PAR` to derive Y = PAR − X.
+ - When `sex_chr` defines `Y`/`W` and depth `R` is available, presence is scored using `sex_min_depth` (default 6) and `sex_min_markers` (default 2); this does not require CN 0 and works on both routes. Supply X/Z and PAR to help resolve the complement. Without a usable depth score, inference falls back to CN calls; detecting absence directly from Y/W CN calls then requires `0` in `cn_grid` (grid route only).
 
 Downstream effects:
 - `karyotype_notation()` adds `Sex`, `SexChr` (e.g. `"XY"`, `"XXXY"`, `"ZW"`, `"X0"`), `SexChrConsistent`, `ChrType`, `ExpectedCN`. Sex chromosomes are excluded from `Ploidy` and compared to the expected complement (X + Y = ploidy), so one X in an XY male is not a deviation but an XXY diploid is.

@@ -675,6 +675,19 @@ test_that(".sex_het_depth scores Y/W presence from raw depth", {
   expect_error(.check_sex_depth_args(6, 1.5), "sex_min_markers")
 })
 
+test_that(".warn_sex_min_depth warns when sex_min_depth < standardize min.depth", {
+  xy_chr <- list(X = "ChrX", Y = "ChrY", PAR = "ChrPAR")
+  std <- list(info = c(min.depth = "30", ploidy.standardization = "4"))
+  expect_warning(.warn_sex_min_depth(std, "XY", xy_chr, 6), "lower than the `min.depth` \\(30\\)")
+  expect_warning(.warn_sex_min_depth(std, "ZW", list(Z = "ChrZ", W = "ChrW"), 6), "W markers")
+  # no warning: sex_min_depth >= min.depth, no min.depth, no Y/W group, raw data
+  expect_silent(.warn_sex_min_depth(std, "XY", xy_chr, 30))
+  expect_silent(.warn_sex_min_depth(list(info = c(min.depth = NA)), "XY", xy_chr, 6))
+  expect_silent(.warn_sex_min_depth(std, "XY", list(X = "ChrX", PAR = "ChrPAR"), 6))
+  expect_silent(.warn_sex_min_depth(std, "X0", list(X = "ChrX"), 6))
+  expect_silent(.warn_sex_min_depth(NULL, "XY", xy_chr, 6))
+})
+
 test_that("depth-based Y presence overrides CN calls and handles sample subsets", {
   # Tetraploids; X-specific markers kept, Y-specific ones dropped
   df <- make_sex_df(list(F = list(X = 4L, PAR = 4L),

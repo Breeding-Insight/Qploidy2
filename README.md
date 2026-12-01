@@ -53,7 +53,7 @@ std <- standardize(data = data, genos = genos, geno.pos = geno.pos,
 res <- hmm_estimate_CN_multi(qploidy_standarize_result = std,
                              cn_grid = 2:6, n_cores = 2)
 
-filt  <- filter_hmm_CN(multi, min_CN_reliability = 0.5)
+filt  <- filter_hmm_CN(res, min_CN_reliability = 0.5)
 
 count_types(filt)
 compare_cn_track_summary(filt)

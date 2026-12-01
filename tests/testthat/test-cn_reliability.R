@@ -77,6 +77,12 @@ test_that("calls contradicted by BAF score at most the conflict prior", {
   expect_equal(r$rel_baf_agree[4:5], c(0.3, 0.3), tolerance = 1e-3)
   expect_true(all(r$CN_reliability[4:5] <= 0.3))
   expect_true(all(r$CN_reliability[1:3] > 0.95))
+
+  # BAFs exactly on the CN4 peaks: zero dispersion at CN4 gives infinite
+  # evidence against a CN3 call, which must still reach the conflict prior
+  exact <- replicate(5, rep(c(0.25, 0.5, 0.75), 20), simplify = FALSE)
+  r_exact <- score(c(4L, 4L, 4L, 3L, 3L), exact, z = c(0, 0, 0, -0.25, -0.25))
+  expect_equal(r_exact$rel_baf_agree, c(1, 1, 1, 0.3, 0.3))
 })
 
 test_that("dispersed BAF lowers the score, more so when it is pure noise", {

@@ -174,7 +174,9 @@ cn_reliability_score <- function(post_max, cn_call, chr, n_snps, z,
       disp_all <- vapply(cand, function(k) baf_peak_dispersion(b, k), numeric(1L))
       evid <- length(b) *
         (log(baf_peak_dispersion(b, cn) / min(disp_all)) - conflict_margin)
-      if (!is.finite(evid) || evid <= 0) return(1)
+      # NA/NaN (e.g. 0/0, called CN also fits exactly) or no conflict: neutral.
+      # +Inf (another CN fits exactly, the call does not) decays to conflict_prior
+      if (is.na(evid) || evid <= 0) return(1)
       conflict_prior + (1 - conflict_prior) * exp(-evid / conflict_scale)
     }
     fit_fun <- function(b, cn) {
