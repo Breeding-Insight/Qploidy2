@@ -15,17 +15,56 @@ pascalTriangle <- function(h) {
 #' Calculate the Statistical Mode
 #'
 #' This function returns the most frequent (modal) value in a vector.
-#' If there are multiple values with the same highest frequency,
-#' it returns the first one encountered.
+#' Missing values are ignored. If there are multiple values with the same
+#' highest frequency, it returns the first one encountered.
 #'
 #' @param x A vector of numeric, character, or factor values.
 #'
-#' @return A single value representing the mode of the input vector.
+#' @return A single value representing the mode of the non-missing values of
+#'   `x`, or a scalar `NA` (of the same type as `x`) when `x` is empty or
+#'   entirely missing.
 #'
 #'
 mode <- function(x) {
-  ux <- unique(x)
-  ux[which.max(tabulate(match(x, ux)))]
+  x_ok <- x[!is.na(x)]
+  if (length(x_ok) == 0L) return(x[NA_integer_])
+  ux <- unique(x_ok)
+  ux[which.max(tabulate(match(x_ok, ux)))]
+}
+
+#' Fraction of a region that has a CN call
+#'
+#' Fraction of the span of a group of windows (or markers) covered by those
+#' with a non-missing CN call. Used to avoid giving a chromosome the CN of
+#' the small part of it left after [filter_hmm_CN()].
+#'
+#' @param cn Vector of CN calls (`NA` = masked or not called).
+#' @param start,end Optional window coordinates. When given, each window is
+#'   weighted by `end - start + 1`; otherwise (or when no window has a usable
+#'   span) every element weighs the same, as for markers.
+#'
+#' @return A single number in `[0, 1]`; `0` for an empty vector.
+#' @keywords internal
+#' @noRd
+.called_fraction <- function(cn, start = NULL, end = NULL) {
+  called <- !is.na(cn)
+  if (length(called) == 0L) return(0)
+  if (!is.null(start) && !is.null(end)) {
+    span <- pmax(as.numeric(end) - as.numeric(start) + 1, 0)
+    span[is.na(span)] <- 0
+    if (sum(span) > 0) return(sum(span[called]) / sum(span))
+  }
+  mean(called)
+}
+
+#' Check a `min_called_fraction` argument
+#' @keywords internal
+#' @noRd
+.check_min_called_fraction <- function(x) {
+  if (!is.numeric(x) || length(x) != 1L || is.na(x) || x < 0 || x > 1) {
+    stop("`min_called_fraction` must be a single number between 0 and 1.")
+  }
+  invisible(x)
 }
 
 #' Adjust allele dosage using sequencing error and allele bias - function adapted from updog
@@ -92,6 +131,40 @@ is_compressed_file <- function(file_path) {
   } else {
     return(FALSE)  # Not a known compressed format
   }
+}
+
+#' Read a delimited file with fread, decompressing gzip without R.utils
+#'
+#' `data.table::fread()` needs the `R.utils` package to read `.gz` files.
+#' This helper decompresses gzip files to a temporary file with base R
+#' connections first, so `.gz` files written by the package (e.g. by
+#' `write_hmm_CN()`) can be read without `R.utils`. URLs and other inputs are
+#' passed to `fread()` unchanged.
+#'
+#' @param file Path of the file to read.
+#' @param ... Further arguments passed to `data.table::fread()`.
+#'
+#' @return The output of `data.table::fread()`.
+#'
+#' @importFrom data.table fread
+#' @keywords internal
+fread_gz <- function(file, ...) {
+  if (file.exists(file) &&
+      identical(is_compressed_file(file), "gzip (.gz)")) {
+    plain_file <- tempfile(fileext = ".txt")
+    on.exit(unlink(plain_file), add = TRUE)
+    con_in <- gzfile(file, "rb")
+    con_out <- file(plain_file, "wb")
+    repeat {
+      chunk <- readBin(con_in, "raw", n = 1e7)
+      if (length(chunk) == 0) break
+      writeBin(chunk, con_out)
+    }
+    close(con_in)
+    close(con_out)
+    file <- plain_file
+  }
+  fread(file, ...)
 }
 
 

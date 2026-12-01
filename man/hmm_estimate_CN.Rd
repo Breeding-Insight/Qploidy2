@@ -17,7 +17,7 @@ hmm_estimate_CN(
   snps_per_window = 50,
   min_snps_per_window = NULL,
   cn_grid = 1:4,
-  max_cn_dev = NULL,
+  max_cn_dev = 2,
   M = 100,
   max_iter = 60,
   het_quantile = 0.8,
@@ -42,11 +42,13 @@ hmm_estimate_CN(
   min_het_frac = 0.01,
   het_range = c(0.05, 0.95),
   dosage_threshold = 0.6,
-  z_no_baf_scale = 0.25,
+  z_no_baf_scale = 0.9,
   hom_z_sigma_inflate = 1.5,
   cn0_background_frac = 0,
   sex_system = c("none", "XY", "ZW", "X0", "haplodiploid"),
   sex_chr = NULL,
+  sex_min_depth = 6,
+  sex_min_markers = 2,
   rerun_overall_ploidy = TRUE,
   recycled_obj_rerun_overall_ploidy = NULL
 )
@@ -78,7 +80,7 @@ mixture before renormalization. Default FALSE.}
 
 \item{cn_grid}{Integer vector of copy-number states to consider (e.g., \code{1:4}). They are limited to 0-10. Include \code{0} to allow nullisomy calls; see also \code{cn0_background_frac}. Unlikely values will be discarded during estimation if their z means are not monotonic with ploidy.}
 
-\item{max_cn_dev}{Integer or \code{NULL}. Maximum distance from \code{exp_ploidy} for CN states kept in the HMM. After \code{exp_ploidy} is set (from BAF model selection on the full \code{cn_grid}, or by the user), \code{cn_grid} is restricted to states with \code{|CN - exp_ploidy| <= max_cn_dev}; CN \code{0} is kept whenever it is in \code{cn_grid}. For example, \code{cn_grid = 1:6}, \code{exp_ploidy = 2}, \code{max_cn_dev = 2} tests \code{1:4}. Useful in mixed-ploidy populations, where a wide grid compresses the z-score spacing between states and causes false calls. \code{NULL} (default) keeps the full grid.}
+\item{max_cn_dev}{Integer or \code{NULL}. Maximum distance from \code{exp_ploidy} for CN states kept in the HMM. After \code{exp_ploidy} is set (from BAF model selection on the full \code{cn_grid}, or by the user), \code{cn_grid} is restricted to states with \code{|CN - exp_ploidy| <= max_cn_dev}; CN \code{0} is kept whenever it is in \code{cn_grid}. For example, \code{cn_grid = 1:6}, \code{exp_ploidy = 2}, \code{max_cn_dev = 2} tests \code{1:4}. Useful in mixed-ploidy populations, where a wide grid compresses the z-score spacing between states and causes false calls. Default \code{2}. \code{NULL} keeps the full grid.}
 
 \item{M}{Integer. Number of BAF histogram bins on [0,1]. Default \code{100}.}
 
@@ -128,7 +130,7 @@ mixture before renormalization. Default FALSE.}
 
 \item{dosage_threshold}{Numeric in [0,1]. Minimum posterior probability required for a dosage call to be counted as a heterozygote when computing the BAF emission weight (\code{w_baf}) per window. Markers whose maximum dosage posterior falls below this threshold are excluded from the heterozygote count. Default \code{0.6}.}
 
-\item{z_no_baf_scale}{Numeric in [0,1]. Floor weight applied to \code{w_baf} when computing \code{CN_reliability} for windows with no BAF support (\code{w_baf == 0}). A value of 0 means z-only calls have \code{CN_reliability = 0}; 0.25 (default) allows z-only calls to reach at most 25\% of \code{post_max}. Does not affect the HMM emission or CN calling. Applies only when \code{z_only = FALSE}.}
+\item{z_no_baf_scale}{Numeric in [0,1]. Maximum \code{CN_reliability} of a call supported by depth only (windows with no heterozygous markers, or \code{z_only = TRUE}). Calls also supported by BAF can reach 1. Default \code{0.9}. Does not affect the HMM emission or CN calling. See the \code{CN reliability} section.}
 
 \item{hom_z_sigma_inflate}{Numeric >= 1. Two-tier correction for reference-bias-driven z elevation in windows with no BAF support (\code{w_baf == 0}). (1) During decoding: sigma is multiplied by this factor for \code{w_baf == 0} windows, widening the z-emission. (2) Post-decoding override: for chromosomes where \emph{every} window has \code{w_baf == 0}, the chromosome mean z is compared to the sample-baseline mu; if the deviation is within \code{hom_z_sigma_inflate * sigma} the entire chromosome is overridden to the sample-mode CN (reference bias); larger deviations keep the decoded CN (genuine change). Default \code{1.5}. Set to \code{1} to disable both corrections.}
 
@@ -137,6 +139,10 @@ mixture before renormalization. Default FALSE.}
 \item{sex_system}{Character. Sex-determination system of the species: \code{"none"} (default, all chromosomes treated as autosomes), \code{"XY"}, \code{"ZW"}, \code{"X0"}, or \code{"haplodiploid"} (see \code{\link{karyotype_notation}} for how sex is inferred in each system). It does not change the HMM; it is stored in \code{params} so that \code{\link{karyotype_notation}}, \code{\link{plot_karyotype}}, and \code{\link{count_types}} use it by default.}
 
 \item{sex_chr}{Named list mapping sex-chromosome groups to chromosome IDs in the data, e.g. \code{list(X = "ChrX", Y = "ChrY", PAR = "ChrX_PAR")}. Allowed names: \code{X}, \code{Y}, \code{PAR} for \code{"XY"}; \code{Z}, \code{W}, \code{PAR} for \code{"ZW"}; \code{X} for \code{"X0"}; not used for \code{"none"} or \code{"haplodiploid"}. \code{X}/\code{Z} and \code{Y}/\code{W} hold markers specific to that chromosome; \code{PAR} holds pseudoautosomal markers. For \code{"XY"}/\code{"ZW"}, \code{Y} (or \code{W}) or both \code{X} (or \code{Z}) and \code{PAR} are required. Stored in \code{params} together with \code{sex_system}. Default \code{NULL}.}
+
+\item{sex_min_depth}{Numeric. For \code{"XY"}/\code{"ZW"} with \code{sex_chr$Y} (or \code{sex_chr$W}): a Y/W-specific marker counts as covered when its depth \code{R} is greater than this value. Y/W-specific markers are usually removed by standardization (no reference clusters when the reference set is single-sex), so presence of Y/W is scored from raw depth on all markers of those chromosomes, before any filtering (including \code{chr}). Depth set to missing by \code{min.depth} in \code{\link{standardize}} counts as uncovered, so a warning is given when \code{sex_min_depth} is lower than that \code{min.depth}. Default \code{6}.}
+
+\item{sex_min_markers}{Integer. Minimum number of covered Y/W-specific markers (see \code{sex_min_depth}) for Y/W to be considered present. The result is stored in \code{params$sex_het_depth} (\code{n_covered}, \code{n_markers}, \code{score}, e.g. \code{"5/9"}, and \code{present}) and used by \code{\link{karyotype_notation}}, \code{\link{plot_karyotype}}, \code{\link{count_types}}, and \code{\link{compare_cn_track_summary}} to infer sex. Default \code{2}.}
 
 \item{rerun_overall_ploidy}{Logical. If \code{TRUE}, after the initial HMM run the function identifies markers whose window-level CN call disagrees with the sample-wide mode CN, removes them, and reruns \code{hmm_estimate_CN} (with \code{rerun_overall_ploidy = FALSE}) to obtain a cleaner overall ploidy estimate. Useful when a few aneuploid segments would otherwise bias the genome-wide BAF model. Default \code{FALSE}.}
 
@@ -160,6 +166,8 @@ An object of class \code{hmm_CN}, a list with two elements:
         \item \code{z} - mean z per window
         \item \code{w_baf} - weight applied to the BAF emission (0-1)
         \item \code{CN_call} - Viterbi copy-number call (factor/integer)
+        \item \code{CN_reliability} - probability-like score that the call is correct (see the \code{CN reliability} section)
+        \item \code{rel_baf_support}, \code{rel_baf_agree}, \code{rel_baf_fit}, \code{rel_depth}, \code{rel_sample_baf}, \code{rel_depth_fit} - components of \code{CN_reliability}
         \item \code{post_max} - posterior probability of the called state
         \item \code{post_CN<k>} - posterior probability for each state in \code{cn_grid}
       }
@@ -194,6 +202,22 @@ chromosomes/batches.
 
 \strong{Numerical safety.} The implementation guards against non-finite emissions, enforces stochastic \code{A} rows, and lower-bounds \code{sigma}.
 }
+\section{CN reliability}{
+
+\code{CN_reliability} is meant to be read as the probability that the window's CN call is correct. \code{post_max} alone is not suited for this: it is close to 1 for most windows, including wrong calls, because it only measures how well the called state beats the other states under the fitted model. \code{CN_reliability} multiplies it by checks of the evidence behind the call:
+\deqn{CN\_reliability = post\_max \times [s \cdot fit + (1 - s \cdot fit) \cdot z\_no\_baf\_scale \cdot depth] \times [1 - s (1 - agree)] \times sample\_baf \times depth\_fit}
+Each term is returned as a column of \code{by_window}:
+\itemize{
+  \item \code{rel_baf_support} (\eqn{s}) - share of the score resting on BAF: \code{min(1, n_het / 30)}.
+  \item \code{rel_baf_agree} - 1 when the heterozygous BAFs fit the peaks of the called CN at least as well as those of any other CN in \code{cn_grid}; falls to 0.3 when another CN clearly fits better. Evaluated over runs of consecutive windows with the same call.
+  \item \code{rel_baf_fit} - how well the window's heterozygous BAFs resolve the peaks expected for the called CN: 1 for tight peaks, falling to 0 when they are no better than noise. Peaks get closer as CN grows, so the same BAF noise resolves them less well at high CN; poorly resolved peaks shift the score to depth (\eqn{s \cdot fit} is the share resting on BAF) instead of counting against the call.
+  \item \code{rel_depth} - posterior of the called CN from the window's own z, with a prior of 0.9 on the sample's most common CN. A depth-only call that departs from the baseline needs a clear depth shift to score high.
+  \item \code{rel_sample_baf} - whether the BAF peaks of the sample's well-supported windows at its most common CN sit at the positions expected for that CN (\code{1/CN, 2/CN, ...}), whatever their width (see \code{\link{baf_peak_position_z}}). Close to 1 for a sample with clear peaks, including wide peaks at high ploidy; close to 0 when the sample's BAF shows no peaks or peaks at other positions (messy data or a wrong baseline ploidy). It multiplies every window of the sample.
+  \item \code{rel_depth_fit} - 1 when the window z is within 2.5 standard deviations of the mean of the called state, decaying beyond.
+}
+A call supported by BAF and depth scores up to 1; a call supported by depth only scores at most \code{z_no_baf_scale}; a call contradicted by BAF scores 0.3 or less; a call whose BAF peaks are too wide to resolve (common at high ploidy) scores as a depth-only call; a sample whose BAF shows no peaks at the positions of its baseline ploidy scores close to 0 in every window. In simulations the score was close to the fraction of correct calls from about 0.7 up, and conservative between 0.1 and 0.7: calls scoring there were correct more often than the score suggests.
+}
+
 \section{Required helpers}{
 
 This function calls \code{\link{generate_baf_template}}, \code{\link{baf_log_likelihood}}, \code{\link{logsumexp}}, and \code{\link{em_hmm_cn}} which must be available in your package/namespace.

@@ -21,5 +21,9 @@ $run_dev.*
 ^CRAN-SUBMISSION$
 ^README\.md$
 ^app\.R$
+^inst/app$
 ^\.claude$
 ^\.httr-oauth$
+^CLAUDE\.md$
+^AGENTS\.md$
+^\.agents$

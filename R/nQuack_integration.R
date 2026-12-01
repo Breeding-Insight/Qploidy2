@@ -743,7 +743,7 @@ call_BAF_nQuack_dosages <- function(baf_vec,
 #' @param snps_per_window Integer. Number of SNPs per window when windows are created with fixed-size windowing (\code{segment_zscore = FALSE}). Default \code{50}.
 #' @param min_snps_per_window Minimum segment length (in SNPs) for z-score changepoint detection. Either a single integer for all chromosomes, or an integer vector named by chromosome ID (e.g. \code{c(Chr01 = 300, Xspecific = 20)}); chromosomes not named use the dynamic default. If \code{NULL}, a dynamic value is chosen based on the size of the smallest chromosome. Windows are never removed: chromosomes with fewer markers than this value form a single window. Default: \code{NULL}.
 #' @param cn_grid Integer vector of copy-number states to consider, a subset of \code{1:6} (any value from 1 to 10 when \code{z_only = TRUE}; \code{0} is not allowed). nQuack models CN \code{2:6}. CN \code{1} has no nQuack model: in windows with a heterozygous fraction of at least \code{min_het_frac} its BAF log-likelihood is set to the lowest of the other states, otherwise BAF is neutral and z decides. When \code{1} is in \code{cn_grid}, \code{exp_ploidy} is not given, and the sample-wide heterozygous fraction is at most \code{min_het_frac}, the sample is treated as haploid (\code{exp_ploidy = 1}) and the nQuack global fit is skipped. Unlikely values will be discarded during estimation if their z means are not monotonic with ploidy. Default \code{2:6}.
-#' @param max_cn_dev Integer or \code{NULL}. Maximum distance from \code{exp_ploidy} for CN states kept in the HMM. After \code{exp_ploidy} is set (from the nQuack global fit on the full \code{cn_grid}, or by the user), \code{cn_grid} is restricted to states with \code{|CN - exp_ploidy| <= max_cn_dev}, e.g. \code{cn_grid = 1:6}, \code{exp_ploidy = 2}, \code{max_cn_dev = 2} tests \code{1:4}. Useful in mixed-ploidy populations, where a wide grid compresses the z-score spacing between states and causes false calls. \code{NULL} (default) keeps the full grid.
+#' @param max_cn_dev Integer or \code{NULL}. Maximum distance from \code{exp_ploidy} for CN states kept in the HMM. After \code{exp_ploidy} is set (from the nQuack global fit on the full \code{cn_grid}, or by the user), \code{cn_grid} is restricted to states with \code{|CN - exp_ploidy| <= max_cn_dev}, e.g. \code{cn_grid = 1:6}, \code{exp_ploidy = 2}, \code{max_cn_dev = 2} tests \code{1:4}. Useful in mixed-ploidy populations, where a wide grid compresses the z-score spacing between states and causes false calls. Default \code{2}. \code{NULL} keeps the full grid.
 #' @param max_iter Integer. Maximum EM iterations. Default \code{60}.
 #' @param het_quantile Numeric. Quantile used to scale BAF emission weight based on heterozygote count. Default \code{0.8}.
 #' @param baf_weight Numeric. Overall weight applied to BAF emission (0-1). Default \code{0.5}.
@@ -760,7 +760,7 @@ call_BAF_nQuack_dosages <- function(baf_vec,
 #' @param min_het_frac Numeric in [0,1]. Minimum fraction of a window's markers with BAF in \code{het_range} needed to fit the per-window nQuack models; below it (or with fewer than 2 heterozygous markers) the window gets equal, neutral BAF log-likelihoods for all states and z decides. When \code{1} is in \code{cn_grid}, windows at or above this fraction rule out CN=1, and a sample-wide fraction at or below it marks the sample as haploid (see \code{cn_grid}). Default \code{0.01}.
 #' @param het_range Numeric vector of length 2. BAF interval used to define heterozygous loci (default \code{c(0.05, 0.95)}). Used by the \code{min_het_frac} rules, to strip homozygous sites before nQuack fitting, and in dosage calling (markers outside the range are assigned homozygous dosages).
 #' @param dosage_threshold Numeric in [0,1]. Minimum posterior probability required for a dosage call to be counted as a heterozygote when computing the BAF emission weight (\code{w_baf}) per window. Markers whose maximum dosage posterior falls below this threshold are excluded from the heterozygote count. Default \code{0} (no filtering).
-#' @param z_no_baf_scale Numeric in [0,1]. Floor weight applied to \code{w_baf} when computing \code{CN_reliability} for windows with no BAF support (\code{w_baf == 0}). A value of 0 means z-only calls have \code{CN_reliability = 0}; 0.25 (default) allows z-only calls to reach at most 25\% of \code{post_max}. Does not affect the HMM emission or CN calling. Applies only when \code{z_only = FALSE}.
+#' @param z_no_baf_scale Numeric in [0,1]. Maximum \code{CN_reliability} of a call supported by depth only (windows with no heterozygous markers, or \code{z_only = TRUE}). Calls also supported by BAF can reach 1. Default \code{0.9}. Does not affect the HMM emission or CN calling. See the \code{CN reliability} section.
 #' @param hom_z_sigma_inflate Numeric >= 1. Two-tier correction for z-only evidence. (1) During decoding: sigma is multiplied by this factor for windows with \code{w_baf == 0}, widening the z-emission. (2) Post-decoding override: for each chromosome whose modal CN differs from the sample-mode CN (the mode over windows with BAF support), if the chromosome mean z is within \code{hom_z_sigma_inflate * sigma} of the sample-mode z mean, the whole chromosome is reset to the sample-mode CN, regardless of its BAF weight; larger deviations keep the decoded CN. Default \code{1.5}. Set to \code{1} to disable both corrections.
 #' @param nQuack_dists Character scalar naming the single nQuack mixture-model
 #'   family to evaluate: one of \code{"normal"} (default), \code{"beta"}, or
@@ -794,13 +794,25 @@ call_BAF_nQuack_dosages <- function(baf_vec,
 #'   \code{W}) or both \code{X} (or \code{Z}) and \code{PAR} are required.
 #'   Stored in \code{params} together with \code{sex_system}. Default
 #'   \code{NULL}.
+#' @param sex_min_depth Numeric. Depth (\code{R}) above which a Y/W-specific
+#'   marker counts as covered. Y/W presence is scored from raw depth before any
+#'   filtering; see \code{\link{hmm_estimate_CN}}. A warning is given when it
+#'   is lower than the \code{min.depth} used in \code{\link{standardize}}.
+#'   Default \code{6}.
+#' @param sex_min_markers Integer. Minimum number of covered Y/W-specific
+#'   markers for Y/W to be considered present. Stored with the score in
+#'   \code{params$sex_het_depth}. Default \code{2}.
 #'
 #' @return An object of class \code{hmm_CN}, a list with:
 #'   \describe{
 #'     \item{\code{by_window}}{One row per window: \code{Sample}, \code{Chr},
 #'       \code{WindowID}, \code{Start}, \code{End}, \code{n_snps}, \code{n_het},
-#'       \code{z}, \code{w_baf}, \code{CN_call}, \code{CN_reliability},
-#'       \code{post_max}, and \code{post_CN<k>} for each retained CN state.}
+#'       \code{z}, \code{w_baf}, \code{CN_call}, \code{CN_reliability} and
+#'       its components (\code{rel_baf_support}, \code{rel_baf_agree},
+#'       \code{rel_baf_fit}, \code{rel_depth}, \code{rel_sample_baf},
+#'       \code{rel_depth_fit}; see the \code{CN reliability} section of
+#'       \code{\link{hmm_estimate_CN}}), \code{post_max}, and
+#'       \code{post_CN<k>} for each retained CN state.}
 #'     \item{\code{by_marker}}{The marker-level input data with the window
 #'       assignment (\code{.__w__}) and the window's \code{w_baf},
 #'       \code{CN_call}, \code{post_max}, and \code{CN_reliability}.}
@@ -827,7 +839,7 @@ hmm_estimate_CN_nQuack <- function(
   snps_per_window = 50,
   min_snps_per_window = NULL,
   cn_grid = 2:6,
-  max_cn_dev = NULL,
+  max_cn_dev = 2,
   max_iter = 60,
   het_quantile = 0.8,
   baf_weight = 0.5,
@@ -844,17 +856,20 @@ hmm_estimate_CN_nQuack <- function(
   min_het_frac = 0.01,
   het_range = c(0.05, 0.95),
   dosage_threshold = 0,
-  z_no_baf_scale = 0.25,
+  z_no_baf_scale = 0.9,
   hom_z_sigma_inflate = 1.5,
   nQuack_dists = "normal",
   nQuack_type = "fixed",
   nQuack_uniform = 1,
   sex_system = c("none", "XY", "ZW", "X0", "haplodiploid"),
-  sex_chr = NULL
+  sex_chr = NULL,
+  sex_min_depth = 6,
+  sex_min_markers = 2
 ) {
   # ---- Input checks ----
   sex_system <- match.arg(sex_system)
   .sex_chr_roles(sex_system, sex_chr)
+  .check_sex_depth_args(sex_min_depth, sex_min_markers)
   if (any(cn_grid < 0) | any(cn_grid > 10)) stop("All values in cn_grid must be between 0 and 10.")
   # z-mean initialization and monotonicity pruning assume ascending CN order
   cn_grid <- sort(unique(cn_grid))
@@ -919,6 +934,11 @@ hmm_estimate_CN_nQuack <- function(
     d <- merge(d, gp, by = "MarkerName", all.x = FALSE)
     if (nrow(d) == 0) stop("No markers remain after merging data with geno.pos.")
   }
+
+  # Y/W presence from raw depth, before chromosome/marker filters drop the
+  # Y/W-specific markers (they have no z/BAF in single-sex standardizations)
+  .warn_sex_min_depth(qploidy_standarize_result, sex_system, sex_chr, sex_min_depth)
+  sex_het_depth <- .sex_het_depth(d, sex_system, sex_chr, sex_min_depth, sex_min_markers)
 
   # Subset to requested chromosomes
   if (!is.null(chr)) {
@@ -1399,14 +1419,12 @@ hmm_estimate_CN_nQuack <- function(
     if (z_only) {
       ll_em[, k] <- llz
     } else if (baf_only) {
-      llb <- ll_baf_matrix[, k]
-      if (correct_scale) llb <- llb / n_baf
-      llb[no_baf] <- 0
-      ll_em[, k] <- llb
+      # no-BAF windows -> neutral 0; failed CN-specific fits -> penalized
+      ll_em[, k] <- prep_baf_ll(ll_baf_matrix, k, n_baf, correct_scale)
     } else {
-      llb <- ll_baf_matrix[, k]
-      if (correct_scale) llb <- llb / n_baf
-      llb[no_baf] <- 0
+      # no-BAF windows -> BAF term dropped (w_baf_dec forced to 0 above);
+      # failed CN-specific fits -> penalized (finite, so 0 * llb never gives NaN)
+      llb <- prep_baf_ll(ll_baf_matrix, k, n_baf, correct_scale)
       ll_em[, k] <- llz + w_baf_dec * llb
     }
   }
@@ -1417,10 +1435,7 @@ hmm_estimate_CN_nQuack <- function(
     for (k in seq_len(K)) {
       c_k <- cn_grid[k]
       llz_mat[, k] <- dnorm(z, mean = mu[as.character(c_k)], sd = sig_dec, log = TRUE)
-      llb_k <- ll_baf_matrix[, k]
-      if (correct_scale) llb_k <- llb_k / n_baf
-      llb_k[no_baf] <- 0
-      llb_mat[, k] <- llb_k
+      llb_mat[, k] <- prep_baf_ll(ll_baf_matrix, k, n_baf, correct_scale)
     }
   }
 
@@ -1519,42 +1534,17 @@ hmm_estimate_CN_nQuack <- function(
     }
   }
 
-  # CN_reliability
-  w_baf_use  <- if (z_only) rep(0, W) else w_baf
-  w_baf_norm <- pmax(z_no_baf_scale, pmin(1, w_baf_use / baf_weight))
-
-  baf_entropy_bins <- 10L
-  baf_breaks <- seq(0, 1, length.out = baf_entropy_bins + 1L)
-  baf_info <- vapply(seq_len(W), function(i) {
-    if (isTRUE(is.na(w_baf_use[i])) || isTRUE(w_baf_use[i] == 0)) return(z_no_baf_scale)
-    bv <- baf_list[[i]]
-    bv <- pmax(0, pmin(1, bv[is.finite(bv)]))
-    if (length(bv) == 0L) return(z_no_baf_scale)
-    counts <- tabulate(findInterval(bv, baf_breaks, rightmost.closed = TRUE),
-                       nbins = baf_entropy_bins)
-    s <- sum(counts)
-    if (s == 0L) return(z_no_baf_scale)
-    p <- counts[counts > 0L] / s
-    H <- -sum(p * log(p))
-    H_max <- log(baf_entropy_bins)
-    max(0, min(1, 1 - H / H_max))
-  }, numeric(1L))
-
-  if (!z_only && !baf_only && K > 1 && exists("llz_mat") && exists("llb_mat")) {
-    softmax_row <- function(x) { x <- x - max(x); e <- exp(x); e / sum(e) }
-    zbaf_agree <- vapply(seq_len(W), function(i) {
-      if (isTRUE(is.na(w_baf_use[i])) || isTRUE(w_baf_use[i] == 0)) return(1)
-      pz <- softmax_row(llz_mat[i, ])
-      pb <- softmax_row(llb_mat[i, ])
-      if (!all(is.finite(pz)) || !all(is.finite(pb))) return(1)
-      1 - 0.5 * sum(abs(pz - pb))
-    }, numeric(1L))
-  } else {
-    zbaf_agree <- rep(1, W)
-  }
-
-  CN_reliability <- post_max * baf_info * zbaf_agree * w_baf_norm
-  CN_reliability[!is.finite(CN_reliability)] <- NA_real_
+  # CN_reliability: probability-like score that the call is correct; see
+  # cn_reliability_score() for the components.
+  rel <- cn_reliability_score(
+    post_max = post_max, cn_call = cn_call, chr = win_df$Chr,
+    n_snps = win_df$n_snps, z = z,
+    mu = if (baf_only) NULL else mu, sig = sig, cn_grid = cn_grid,
+    n_het = if (z_only) NULL else n_het_window,
+    baf_list = if (z_only) NULL else baf_list,
+    z_no_baf_scale = z_no_baf_scale
+  )
+  CN_reliability <- rel$CN_reliability
   vmsg("CN path decoded", verbose = verbose, level = 1, type = ">>")
 
   # ---- Assemble output ----
@@ -1573,6 +1563,12 @@ hmm_estimate_CN_nQuack <- function(
       w_baf          = if (z_only) 0 else w_baf,
       CN_call        = cn_call,
       CN_reliability = CN_reliability,
+      rel_baf_support = rel$rel_baf_support,
+      rel_baf_agree = rel$rel_baf_agree,
+      rel_baf_fit = rel$rel_baf_fit,
+      rel_depth = rel$rel_depth,
+      rel_sample_baf = rel$rel_sample_baf,
+      rel_depth_fit = rel$rel_depth_fit,
       post_max       = post_max,
       stringsAsFactors = FALSE
     ),
@@ -1606,7 +1602,8 @@ hmm_estimate_CN_nQuack <- function(
     nQuack_uniform      = nQuack_uniform,
     max_cn_dev          = max_cn_dev,
     sex_system          = sex_system,
-    sex_chr             = sex_chr
+    sex_chr             = sex_chr,
+    sex_het_depth       = sex_het_depth
   )
 
   if (!is.null(result) && !is.null(d)) {

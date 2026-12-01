@@ -2,18 +2,21 @@
 % Please edit documentation in R/export_results.R
 \name{summarize_cn_mode}
 \alias{summarize_cn_mode}
-\title{Summarize copy number mode and posterior probability}
+\title{Summarize copy number mode and CN reliability}
 \usage{
 summarize_cn_mode(
   df,
   level = c("sample", "chromosome", "chromosome-arm"),
   centromeres = NULL,
   cn_col = "CN_call",
-  post_col = "post_max"
+  post_col = NULL,
+  rel_col = "CN_reliability",
+  min_called_fraction = 0.5
 )
 }
 \arguments{
-\item{df}{Data.frame or hmm_CN object containing windowed CN calls and posterior probabilities.}
+\item{df}{Data.frame or hmm_CN object containing windowed CN calls and
+their `CN_reliability`.}
 
 \item{level}{Character. Summarization level: 'sample', 'chromosome', or 'chromosome-arm'.}
 
@@ -21,12 +24,45 @@ summarize_cn_mode(
 
 \item{cn_col}{Character. Column name for CN calls (default: 'CN_call').}
 
-\item{post_col}{Character. Column name for maximum posterior probability (default: 'post_max').}
+\item{post_col}{Deprecated and ignored. The summary no longer reports the
+mean maximum posterior probability; use `rel_col`.}
+
+\item{rel_col}{Character. Column name for the CN reliability score
+(default: 'CN_reliability').}
+
+\item{min_called_fraction}{Numeric in `[0, 1]`. Minimum fraction of the
+group's span (sum of `End - Start + 1` over its windows) that must have a
+non-missing CN call for `CN_mode` to be reported; below it `CN_mode` is
+`NA`. Windows masked by [filter_hmm_CN()] have missing calls, so this
+keeps a chromosome from taking the CN of the small part that passed the
+filter. Default `0.5`. Set to `0` to take the mode of whatever calls
+remain (the behavior before this argument existed).}
 }
 \value{
-Data.frame with columns for sample, chromosome (and arm if requested), CN mode, mean max posterior, and window count.
+Data.frame with columns `Sample`, `Chr` (and `chrID.1`, `chrID.2`
+  for chromosome arms), `CN_mode`, `mean_CN_reliability`,
+  `min_CN_reliability`, `n_windows` and `called_fraction`. `CN_mode` is the
+  most frequent call among windows with a call; it is `NA` when
+  `called_fraction` is below `min_called_fraction`. `n_windows` counts all
+  windows, masked or not. `called_fraction` is the fraction of the group's
+  span covered by windows with a call. Windows with missing reliability
+  (e.g. masked by [filter_hmm_CN()]) are ignored in the mean and minimum;
+  both are `NA` when `rel_col` is not in the data or every value in the
+  group is missing.
 }
 \description{
-Summarizes the mode of copy number calls and the mean maximum posterior probability per sample,
-chromosome, or chromosome arm. Handles input as a data.frame or hmm_CN object.
+Summarizes the mode of copy number calls and the mean and minimum
+`CN_reliability` of the windows per sample, chromosome, or chromosome arm.
+Handles input as a data.frame or hmm_CN object.
+}
+\examples{
+bw <- data.frame(
+  Sample = "S1", Chr = rep(c("Chr1", "Chr2"), each = 3),
+  Start = rep(c(1, 101, 201), 2), End = rep(c(100, 200, 300), 2),
+  CN_call = c(4, 4, 4, 5, 5, 4),
+  CN_reliability = c(0.99, 0.98, 0.97, 0.95, 0.9, 0.3)
+)
+summarize_cn_mode(bw, level = "chromosome")
+summarize_cn_mode(bw, level = "sample")
+
 }

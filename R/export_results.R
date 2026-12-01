@@ -2,27 +2,65 @@ if (getRversion() >= "2.15.1") utils::globalVariables(c("CN_mode",
   "V1", "V2", "V4", "V5", "V8", ".__w__",
   "post_CN1", "post_CN2", "post_CN3", "post_CN4", "post_CN5", "post_CN6"))
 
-#' Summarize copy number mode and posterior probability
+#' Summarize copy number mode and CN reliability
 #'
-#' Summarizes the mode of copy number calls and the mean maximum posterior probability per sample,
-#' chromosome, or chromosome arm. Handles input as a data.frame or hmm_CN object.
+#' Summarizes the mode of copy number calls and the mean and minimum
+#' `CN_reliability` of the windows per sample, chromosome, or chromosome arm.
+#' Handles input as a data.frame or hmm_CN object.
 #'
-#' @param df Data.frame or hmm_CN object containing windowed CN calls and posterior probabilities.
+#' @param df Data.frame or hmm_CN object containing windowed CN calls and
+#'   their `CN_reliability`.
 #' @param level Character. Summarization level: 'sample', 'chromosome', or 'chromosome-arm'.
 #' @param centromeres Optional. Named numeric vector or data.frame with centromere positions (required for chromosome-arm).
 #' @param cn_col Character. Column name for CN calls (default: 'CN_call').
-#' @param post_col Character. Column name for maximum posterior probability (default: 'post_max').
+#' @param post_col Deprecated and ignored. The summary no longer reports the
+#'   mean maximum posterior probability; use `rel_col`.
+#' @param rel_col Character. Column name for the CN reliability score
+#'   (default: 'CN_reliability').
+#' @param min_called_fraction Numeric in `[0, 1]`. Minimum fraction of the
+#'   group's span (sum of `End - Start + 1` over its windows) that must have a
+#'   non-missing CN call for `CN_mode` to be reported; below it `CN_mode` is
+#'   `NA`. Windows masked by [filter_hmm_CN()] have missing calls, so this
+#'   keeps a chromosome from taking the CN of the small part that passed the
+#'   filter. Default `0.5`. Set to `0` to take the mode of whatever calls
+#'   remain (the behavior before this argument existed).
 #'
-#' @return Data.frame with columns for sample, chromosome (and arm if requested), CN mode, mean max posterior, and window count.
+#' @return Data.frame with columns `Sample`, `Chr` (and `chrID.1`, `chrID.2`
+#'   for chromosome arms), `CN_mode`, `mean_CN_reliability`,
+#'   `min_CN_reliability`, `n_windows` and `called_fraction`. `CN_mode` is the
+#'   most frequent call among windows with a call; it is `NA` when
+#'   `called_fraction` is below `min_called_fraction`. `n_windows` counts all
+#'   windows, masked or not. `called_fraction` is the fraction of the group's
+#'   span covered by windows with a call. Windows with missing reliability
+#'   (e.g. masked by [filter_hmm_CN()]) are ignored in the mean and minimum;
+#'   both are `NA` when `rel_col` is not in the data or every value in the
+#'   group is missing.
 #'
+#' @examples
+#' bw <- data.frame(
+#'   Sample = "S1", Chr = rep(c("Chr1", "Chr2"), each = 3),
+#'   Start = rep(c(1, 101, 201), 2), End = rep(c(100, 200, 300), 2),
+#'   CN_call = c(4, 4, 4, 5, 5, 4),
+#'   CN_reliability = c(0.99, 0.98, 0.97, 0.95, 0.9, 0.3)
+#' )
+#' summarize_cn_mode(bw, level = "chromosome")
+#' summarize_cn_mode(bw, level = "sample")
 #'
 #' @export
 summarize_cn_mode <- function(df,
                               level = c("sample", "chromosome", "chromosome-arm"),
                               centromeres = NULL,
                               cn_col = "CN_call",
-                              post_col = "post_max") {
+                              post_col = NULL,
+                              rel_col = "CN_reliability",
+                              min_called_fraction = 0.5) {
   level <- match.arg(level)
+  .check_min_called_fraction(min_called_fraction)
+  if (!is.null(post_col)) {
+    warning("`post_col` is deprecated and ignored: summarize_cn_mode() now ",
+            "returns `mean_CN_reliability` and `min_CN_reliability` ",
+            "(see `rel_col`) instead of `mean_max_prob`.")
+  }
 
   # unwrap if hmm_CN-like object with $by_window
   dat <- if (is.data.frame(df)) df else if (!is.null(df$by_window) && is.data.frame(df$by_window)) df$by_window else
@@ -36,8 +74,9 @@ summarize_cn_mode <- function(df,
   if (!is.numeric(dat[[cn_col]]) && !is.integer(dat[[cn_col]])) {
     stop(sprintf("Column '%s' must be numeric/integer.", cn_col))
   }
-  if (post_col %in% names(dat) && any(!is.na(dat[[post_col]])) && !is.numeric(dat[[post_col]])) {
-    stop(sprintf("Column '%s' must be numeric.", post_col))
+  has_rel <- rel_col %in% names(dat)
+  if (has_rel && any(!is.na(dat[[rel_col]])) && !is.numeric(dat[[rel_col]])) {
+    stop(sprintf("Column '%s' must be numeric.", rel_col))
   }
 
   dat <- as.data.frame(dat)
@@ -89,15 +128,17 @@ summarize_cn_mode <- function(df,
 
   out <- lapply(grouped, function(idx) {
     g <- dat[idx, , drop = FALSE]
+    rel <- if (has_rel) g[[rel_col]][!is.na(g[[rel_col]])] else numeric(0)
+    called_fraction <- .called_fraction(g[[cn_col]], g$Start, g$End)
+    cn_mode <- mode(g[[cn_col]])
+    if (called_fraction < min_called_fraction) cn_mode <- cn_mode[NA_integer_]
     row <- list(
-      Sample        = g$Sample[1],
-      CN_mode       = mode(g[[cn_col]]),
-      mean_max_prob = if (post_col %in% names(g) && any(!is.na(g[[post_col]]))) {
-        mean(g[[post_col]], na.rm = TRUE)
-      } else {
-        NA_real_
-      },
-      n_windows     = nrow(g)
+      Sample              = g$Sample[1],
+      CN_mode             = cn_mode,
+      mean_CN_reliability = if (length(rel)) mean(rel) else NA_real_,
+      min_CN_reliability  = if (length(rel)) min(rel) else NA_real_,
+      n_windows           = nrow(g),
+      called_fraction     = called_fraction
     )
     if ("Chr" %in% group_vars)     row$Chr      <- g$Chr[1]
     if ("chrID.1" %in% group_vars) row$chrID.1  <- g$chrID.1[1]
@@ -110,7 +151,8 @@ summarize_cn_mode <- function(df,
   want <- c("Sample",
             if (level %in% c("chromosome", "chromosome-arm")) "Chr",
             if (level == "chromosome-arm") c("chrID.1", "chrID.2"),
-            "CN_mode", "mean_max_prob", "n_windows")
+            "CN_mode", "mean_CN_reliability", "min_CN_reliability", "n_windows",
+            "called_fraction")
   res <- res[want]
 
   rownames(res) <- NULL
@@ -126,7 +168,10 @@ summarize_cn_mode <- function(df,
 #' @param qploidy_area_ploidy_estimation Object containing area-based ploidy matrices.
 #' @param level Character. Merge level: 'chromosome', 'chromosome-arm', or 'sample'.
 #'
-#' @return Data.frame with merged columns: sample, chromosome, HMM CN mode, area-based CN, confidence metrics, and window count.
+#' @return Data.frame with columns `Sample`, `Chr`, `CN_HMM`, `CN_area`,
+#'   `HMM_mean_CN_reliability`, `HMM_min_CN_reliability`, `area_diff_prob`,
+#'   `HMM_n_windows` and `HMM_called_fraction` (the `called_fraction` of
+#'   [summarize_cn_mode()]; `NA` for summaries made before it existed).
 #'
 #' @importFrom dplyr rename
 #' @importFrom tidyr pivot_longer as_tibble
@@ -156,7 +201,8 @@ merge_cn_summary_with_estimates <- function(hmm_summarized,
     est_diff_long   <- mat_long(diff_mat,   "area_diff_prob")
     est_long <- merge(est_ploidy_long, est_diff_long, by = c("Sample", "Chr"), all = TRUE, sort = FALSE)
 
-    # hmm_summarized is expected to have CN_mode, mean_max_prob, n_windows from summarize_cn_mode()
+    # hmm_summarized is expected to have CN_mode, mean_CN_reliability,
+    # min_CN_reliability, n_windows from summarize_cn_mode()
     out <- merge(hmm_summarized, est_long, by = c("Sample", "Chr"), all.x = TRUE, sort = FALSE)
 
   } else if (level == "chromosome-arm") {
@@ -194,16 +240,21 @@ merge_cn_summary_with_estimates <- function(hmm_summarized,
   }
 
   # ---- Rename to requested schema ----
-  # From summarize_cn_mode(): CN_mode -> CN_HMM; mean_max_prob -> HMM_max_prob; n_windows -> HMM_n_windows
+  # From summarize_cn_mode(): CN_mode -> CN_HMM; n_windows -> HMM_n_windows;
+  # the reliability summaries get the HMM_ prefix
   rename_map <- c(CN_mode = "CN_HMM",
-                  mean_max_prob = "HMM_max_prob",
-                  n_windows = "HMM_n_windows")
+                  mean_CN_reliability = "HMM_mean_CN_reliability",
+                  min_CN_reliability = "HMM_min_CN_reliability",
+                  n_windows = "HMM_n_windows",
+                  called_fraction = "HMM_called_fraction")
   for (old in names(rename_map)) {
     if (old %in% names(out)) names(out)[names(out) == old] <- rename_map[[old]]
   }
 
   # Ensure all columns exist and ordered as requested
-  want <- c("Sample", "Chr", "CN_HMM", "CN_area", "HMM_max_prob", "area_diff_prob", "HMM_n_windows")
+  want <- c("Sample", "Chr", "CN_HMM", "CN_area", "HMM_mean_CN_reliability",
+            "HMM_min_CN_reliability", "area_diff_prob", "HMM_n_windows",
+            "HMM_called_fraction")
   missing <- setdiff(want, names(out))
   for (m in missing) out[[m]] <- NA
   out <- out[want]
@@ -219,17 +270,22 @@ merge_cn_summary_with_estimates <- function(hmm_summarized,
 #'
 #' @param hmm_CN_obj An object of class `hmm_CN` as returned by `hmm_estimate_CN_multi`,
 #'   or a data.frame with columns `Sample`, `Chr`, `Start`, `End`, `CN_call`, and `post_max`.
+#' @param min_called_fraction Numeric in `[0, 1]`. Passed to
+#'   [summarize_cn_mode()]: chromosomes with less than this fraction of their
+#'   span called (e.g. after [filter_hmm_CN()]) get `NA`. Default `0.5`.
 #'
 #' @return A data.frame with samples as rows and chromosomes as columns, where each cell
-#'   contains the modal copy number call for that sample-chromosome combination.
+#'   contains the modal copy number call for that sample-chromosome combination,
+#'   or `NA` when too little of the chromosome has a call.
 #'
 #' @importFrom dplyr select
 #' @importFrom tidyr pivot_wider
 #' @importFrom tibble column_to_rownames
 #'
 #' @export
-export_mappoly <- function(hmm_CN_obj){
-  cn_chr <- summarize_cn_mode(hmm_CN_obj, level = "chromosome")
+export_mappoly <- function(hmm_CN_obj, min_called_fraction = 0.5){
+  cn_chr <- summarize_cn_mode(hmm_CN_obj, level = "chromosome",
+                              min_called_fraction = min_called_fraction)
 
   aneu <- cn_chr |>
     select(Sample, Chr, CN_mode) |>
@@ -238,6 +294,28 @@ export_mappoly <- function(hmm_CN_obj){
     as.data.frame()
   
   return(aneu)
+}
+
+#' Normalize chromosome identifiers for matching
+#'
+#' Converts chromosome labels to a consistent character form so that labels
+#' such as `"chr1"`, `"Chr01"`, `"1"` and `1` all map to `"1"`, and
+#' `"chrX"`/`"X"` map to `"X"`. Non-numeric names (sex chromosomes, scaffolds)
+#' are preserved rather than coerced to `NA`.
+#'
+#' @param x A vector of chromosome labels.
+#' @return A character vector of normalized chromosome IDs.
+#' @keywords internal
+#' @noRd
+normalize_chr_id <- function(x) {
+  x <- trimws(as.character(x))
+  x <- sub("^chr(omosome)?[_.-]?", "", x, ignore.case = TRUE)
+  is_num <- !is.na(x) & grepl("^[0-9]+$", x)
+  x[is_num] <- sub("^0+(?=[0-9])", "", x[is_num], perl = TRUE)
+  is_sex <- !is.na(x) & grepl("^[xymXYM]$", x)
+  x[is_sex] <- toupper(x[is_sex])
+  x[!is.na(x) & x == ""] <- NA_character_
+  x
 }
 
 #' Import PennCNV output into an HMM result object
@@ -262,12 +340,16 @@ export_mappoly <- function(hmm_CN_obj){
 import_penncnv_results <- function(df, geno.pos) {
 
   # --- Parse PennCNV columns into by_window format ---
+  # PennCNV region token is "<chr>:<start>-<end>". Parse the full chromosome
+  # token (so chrX/chrY/scaffolds are kept) and anchor coordinates at the end.
+  region <- stringr::str_match(df$V1, "^(.+):(\\d+)-(\\d+)$")
+
   penncnv_converted <- df %>%
     mutate(
       Sample         = str_extract(V5, "[^/]+$"),
-      Chr            = str_extract(V1, "(?<=chr)\\d+"),
-      Start          = as.integer(str_extract(V1, "(?<=:)\\d+")),
-      End            = as.integer(str_extract(V1, "(?<=-)[0-9]+")),
+      Chr            = normalize_chr_id(region[, 2]),
+      Start          = as.integer(region[, 3]),
+      End            = as.integer(region[, 4]),
       n_snps         = as.integer(str_extract(V2, "\\d+")),
       CN_call        = as.integer(str_extract(V4, "(?<=cn=)\\d+")),
       CN_reliability = as.numeric(str_extract(V8, "(?<=conf=)[0-9.]+"))
@@ -291,11 +373,15 @@ import_penncnv_results <- function(df, geno.pos) {
 
   # --- Expand into by_marker format ---
   penncnv_by_marker <- penncnv_converted %>%
-    mutate(Chr = as.integer(Chr)) %>%
+    filter(!is.na(Chr)) %>%
     left_join(
-      geno.pos %>% rename(Chr = Chromosome) %>% mutate(Chr = as.integer(Chr)),
+      geno.pos %>%
+        rename(Chr = Chromosome) %>%
+        mutate(Chr = normalize_chr_id(Chr)) %>%
+        filter(!is.na(Chr)),
       by = "Chr",
-      relationship = "many-to-many"
+      relationship = "many-to-many",
+      na_matches = "never"
     ) %>%
     filter(Position >= Start & Position <= End) %>%
     mutate(

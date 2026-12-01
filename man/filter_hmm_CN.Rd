@@ -10,21 +10,27 @@ frame is also updated when present.}
 \usage{
 filter_hmm_CN(
   hmm_CN,
-  min_CN_reliability = 0.15,
+  min_CN_reliability = 0.5,
   min_post_max = NULL,
   min_w_baf = NULL,
   min_n_snps = NULL,
   min_n_het = NULL,
   min_window_size = NULL,
-  max_CN_call = NULL
+  max_CN_call = NULL,
+  min_mean_reliability = NULL
 )
 }
 \arguments{
 \item{hmm_CN}{An object of class \code{hmm_CN}.}
 
-\item{min_CN_reliability}{Numeric \[0,1\]. Minimum joint reliability score
-(HMM posterior x BAF support). Default \code{0.15}. Particularly useful
-for suppressing high-confidence z-only calls on all-homozygous windows.}
+\item{min_CN_reliability}{Numeric \[0,1\]. Minimum \code{CN_reliability},
+the probability-like score that the call is correct (see the
+\code{CN reliability} section of \code{\link{hmm_estimate_CN}}).
+Default \code{0.5}. Calls supported by depth only score at most
+\code{z_no_baf_scale} (default 0.9), so use a threshold above that value,
+or \code{min_n_het}, to drop them. Results computed with Qploidy2 <= 1.25.1
+use a different, much lower scale (most calls below 0.3) and need to be
+re-estimated or filtered with a threshold chosen for that scale.}
 
 \item{min_post_max}{Numeric \[0,1\]. Minimum raw HMM posterior probability.
 Use when you need a floor on the HMM's own confidence regardless of BAF.
@@ -50,6 +56,17 @@ Default \code{NULL} (no filter).}
 \item{max_CN_call}{Integer. Maximum CN call to retain.  Extreme values
 (e.g., > 8 in most polyploid contexts) are often noise rather than
 genuine amplifications.  Default \code{NULL} (no filter).}
+
+\item{min_mean_reliability}{Numeric \[0,1\]. Minimum mean
+\code{CN_reliability} of a sample. All windows of samples whose mean is
+lower are masked, including the windows that pass the other thresholds.
+Use it to drop samples with a wrong baseline ploidy or messy BAF, whose
+remaining calls are not trustworthy either (see also
+\code{$low_reliability} in \code{\link{count_types}}). The mean is taken
+over the sample's windows in the input object, before any masking done by
+this call, and ignores windows with missing reliability (e.g. masked by an
+earlier \code{filter_hmm_CN()} call). Samples without any reliability
+value are not masked by this filter. Default \code{NULL} (no filter).}
 }
 \value{
 A modified object of class \code{hmm_CN} with \code{NA} substituted
@@ -67,9 +84,12 @@ frame is also updated when present.
 \dontrun{
 # Mask any window without BAF support and with low overall reliability
 filtered <- filter_hmm_CN(hmm_CN,
-                          min_CN_reliability = 0.3,
+                          min_CN_reliability = 0.5,
                           min_w_baf          = 0.05,
                           min_n_snps         = 20L)
+
+# Also drop every call of samples with mean reliability below 0.6
+filtered <- filter_hmm_CN(hmm_CN, min_mean_reliability = 0.6)
 }
 
 }

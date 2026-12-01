@@ -15,7 +15,7 @@ hmm_estimate_CN_nQuack(
   snps_per_window = 50,
   min_snps_per_window = NULL,
   cn_grid = 2:6,
-  max_cn_dev = NULL,
+  max_cn_dev = 2,
   max_iter = 60,
   het_quantile = 0.8,
   baf_weight = 0.5,
@@ -32,13 +32,15 @@ hmm_estimate_CN_nQuack(
   min_het_frac = 0.01,
   het_range = c(0.05, 0.95),
   dosage_threshold = 0,
-  z_no_baf_scale = 0.25,
+  z_no_baf_scale = 0.9,
   hom_z_sigma_inflate = 1.5,
   nQuack_dists = "normal",
   nQuack_type = "fixed",
   nQuack_uniform = 1,
   sex_system = c("none", "XY", "ZW", "X0", "haplodiploid"),
-  sex_chr = NULL
+  sex_chr = NULL,
+  sex_min_depth = 6,
+  sex_min_markers = 2
 )
 }
 \arguments{
@@ -62,7 +64,7 @@ hmm_estimate_CN_nQuack(
 
 \item{cn_grid}{Integer vector of copy-number states to consider, a subset of \code{1:6} (any value from 1 to 10 when \code{z_only = TRUE}; \code{0} is not allowed). nQuack models CN \code{2:6}. CN \code{1} has no nQuack model: in windows with a heterozygous fraction of at least \code{min_het_frac} its BAF log-likelihood is set to the lowest of the other states, otherwise BAF is neutral and z decides. When \code{1} is in \code{cn_grid}, \code{exp_ploidy} is not given, and the sample-wide heterozygous fraction is at most \code{min_het_frac}, the sample is treated as haploid (\code{exp_ploidy = 1}) and the nQuack global fit is skipped. Unlikely values will be discarded during estimation if their z means are not monotonic with ploidy. Default \code{2:6}.}
 
-\item{max_cn_dev}{Integer or \code{NULL}. Maximum distance from \code{exp_ploidy} for CN states kept in the HMM. After \code{exp_ploidy} is set (from the nQuack global fit on the full \code{cn_grid}, or by the user), \code{cn_grid} is restricted to states with \code{|CN - exp_ploidy| <= max_cn_dev}, e.g. \code{cn_grid = 1:6}, \code{exp_ploidy = 2}, \code{max_cn_dev = 2} tests \code{1:4}. Useful in mixed-ploidy populations, where a wide grid compresses the z-score spacing between states and causes false calls. \code{NULL} (default) keeps the full grid.}
+\item{max_cn_dev}{Integer or \code{NULL}. Maximum distance from \code{exp_ploidy} for CN states kept in the HMM. After \code{exp_ploidy} is set (from the nQuack global fit on the full \code{cn_grid}, or by the user), \code{cn_grid} is restricted to states with \code{|CN - exp_ploidy| <= max_cn_dev}, e.g. \code{cn_grid = 1:6}, \code{exp_ploidy = 2}, \code{max_cn_dev = 2} tests \code{1:4}. Useful in mixed-ploidy populations, where a wide grid compresses the z-score spacing between states and causes false calls. Default \code{2}. \code{NULL} keeps the full grid.}
 
 \item{max_iter}{Integer. Maximum EM iterations. Default \code{60}.}
 
@@ -96,7 +98,7 @@ hmm_estimate_CN_nQuack(
 
 \item{dosage_threshold}{Numeric in [0,1]. Minimum posterior probability required for a dosage call to be counted as a heterozygote when computing the BAF emission weight (\code{w_baf}) per window. Markers whose maximum dosage posterior falls below this threshold are excluded from the heterozygote count. Default \code{0} (no filtering).}
 
-\item{z_no_baf_scale}{Numeric in [0,1]. Floor weight applied to \code{w_baf} when computing \code{CN_reliability} for windows with no BAF support (\code{w_baf == 0}). A value of 0 means z-only calls have \code{CN_reliability = 0}; 0.25 (default) allows z-only calls to reach at most 25\% of \code{post_max}. Does not affect the HMM emission or CN calling. Applies only when \code{z_only = FALSE}.}
+\item{z_no_baf_scale}{Numeric in [0,1]. Maximum \code{CN_reliability} of a call supported by depth only (windows with no heterozygous markers, or \code{z_only = TRUE}). Calls also supported by BAF can reach 1. Default \code{0.9}. Does not affect the HMM emission or CN calling. See the \code{CN reliability} section.}
 
 \item{hom_z_sigma_inflate}{Numeric >= 1. Two-tier correction for z-only evidence. (1) During decoding: sigma is multiplied by this factor for windows with \code{w_baf == 0}, widening the z-emission. (2) Post-decoding override: for each chromosome whose modal CN differs from the sample-mode CN (the mode over windows with BAF support), if the chromosome mean z is within \code{hom_z_sigma_inflate * sigma} of the sample-mode z mean, the whole chromosome is reset to the sample-mode CN, regardless of its BAF weight; larger deviations keep the decoded CN. Default \code{1.5}. Set to \code{1} to disable both corrections.}
 
@@ -136,14 +138,28 @@ holds pseudoautosomal markers. For \code{"XY"}/\code{"ZW"}, \code{Y} (or
 \code{W}) or both \code{X} (or \code{Z}) and \code{PAR} are required.
 Stored in \code{params} together with \code{sex_system}. Default
 \code{NULL}.}
+
+\item{sex_min_depth}{Numeric. Depth (\code{R}) above which a Y/W-specific
+marker counts as covered. Y/W presence is scored from raw depth before any
+filtering; see \code{\link{hmm_estimate_CN}}. A warning is given when it
+is lower than the \code{min.depth} used in \code{\link{standardize}}.
+Default \code{6}.}
+
+\item{sex_min_markers}{Integer. Minimum number of covered Y/W-specific
+markers for Y/W to be considered present. Stored with the score in
+\code{params$sex_het_depth}. Default \code{2}.}
 }
 \value{
 An object of class \code{hmm_CN}, a list with:
   \describe{
     \item{\code{by_window}}{One row per window: \code{Sample}, \code{Chr},
       \code{WindowID}, \code{Start}, \code{End}, \code{n_snps}, \code{n_het},
-      \code{z}, \code{w_baf}, \code{CN_call}, \code{CN_reliability},
-      \code{post_max}, and \code{post_CN<k>} for each retained CN state.}
+      \code{z}, \code{w_baf}, \code{CN_call}, \code{CN_reliability} and
+      its components (\code{rel_baf_support}, \code{rel_baf_agree},
+      \code{rel_baf_fit}, \code{rel_depth}, \code{rel_sample_baf},
+      \code{rel_depth_fit}; see the \code{CN reliability} section of
+      \code{\link{hmm_estimate_CN}}), \code{post_max}, and
+      \code{post_CN<k>} for each retained CN state.}
     \item{\code{by_marker}}{The marker-level input data with the window
       assignment (\code{.__w__}) and the window's \code{w_baf},
       \code{CN_call}, \code{post_max}, and \code{CN_reliability}.}

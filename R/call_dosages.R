@@ -11,8 +11,10 @@ if (getRversion() >= "2.15.1") utils::globalVariables(c(
 #' @param file Path to output VCF file
 #'
 #' @importFrom data.table data.table setDT dcast fwrite setcolorder ':='
+#' @importFrom utils packageVersion
 #'
-#' @details The VCF INFO field will contain the mode of CN_call values for each marker. The FORMAT field will include GT (genotype), CN (copy number call), AD (allelic depths), BAF, Z, PMC (posterior max CN), PMD (posterior max dosage), PLC (Phred-scaled likelihoods for each tested CN state, comma-separated), and PLD (Phred-scaled likelihoods for each dosage from 0 to max CN, comma-separated; "." for impossible dosages). Genotypes are assigned based on the dosage and CN_call, with 1 representing the alternate allele and 0 representing the reference allele.
+#' @details The header records the Qploidy2 version that wrote the file
+#' (\code{##source=Qploidy2 v<version>}). The VCF INFO field will contain the mode of CN_call values for each marker. The FORMAT field will include GT (genotype), CN (copy number call), AD (allelic depths), BAF, Z, PMC (posterior max CN), PMD (posterior max dosage), PLC (Phred-scaled likelihoods for each tested CN state, comma-separated), and PLD (Phred-scaled likelihoods for each dosage from 0 to max CN, comma-separated; "." for impossible dosages). Genotypes are assigned based on the dosage and CN_call, with 1 representing the alternate allele and 0 representing the reference allele.
 #'
 #' @return The path to the written VCF file (invisible)
 #'
@@ -102,6 +104,7 @@ export_VCF <- function(hmm_dosage_calls, file) {
   # Prepare VCF header
   vcf_header <- c(
     "##fileformat=VCFv4.2",
+    paste0("##source=Qploidy2 v", packageVersion("Qploidy2")),
     "##INFO=<ID=CN,Number=1,Type=Integer,Description=Copy number call>",
     "##FORMAT=<ID=GT,Number=1,Type=String,Description=Genotype based on dosage and CN_call>",
     "##FORMAT=<ID=CN,Number=1,Type=Integer,Description=Copy number call>",
@@ -324,7 +327,7 @@ call_BAF_dosages <- function(baf_vec, selected_model = NULL, bw = NULL, dist = N
 #'   probabilities; \code{NA} for dosages that exceed the CN call of that marker).
 #'   The attribute \code{"selected_models"} is a named list of
 #'   \code{selected_BAF_model} objects, one per sample.
-#' @importFrom parallel makeCluster stopCluster clusterExport clusterEvalQ parLapply mclapply
+#' @importFrom parallel makeCluster stopCluster clusterExport clusterEvalQ parLapply mclapply clusterCall
 #' @export
 call_hmm_dosages <- function(hmm_CN,
                              cn_grid = NULL,
@@ -454,6 +457,11 @@ call_hmm_dosages <- function(hmm_CN,
                           "het_range", "verbose", "max_cn_all",
                           ".resolve", ".process_sample"),
                     envir = environment())
+      # PSOCK workers start with default library paths only; pass the parent's
+      clusterCall(cl, function(lib_paths) {
+        .libPaths(lib_paths)
+        NULL
+      }, .libPaths())
       clusterEvalQ(cl, library(Qploidy2))
       res_list <- parLapply(cl, samples, .process_sample)
     }

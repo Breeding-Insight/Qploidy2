@@ -63,7 +63,7 @@ globalVariables(c("theta", "R", "geno", "Var1", "array.id",
 ##'
 ##' @return An object of class `qploidy_standardization` (list) with the following components:
 ##'   - info: Named vector of standardization parameters
-##'   - filters: Named vector summarizing how many markers were removed at each filtering step
+##'   - filters: Named vector summarizing how many markers were removed at each filtering step. `depth.rm` is the number of datapoints (marker-sample pairs) removed by `min.depth`/`max.depth`, out of `n.datapoints.start`
 ##'   - data: A data.frame containing merged BAF, Z-score, and genotype information by marker and sample
 ##'
 ##' @importFrom dplyr group_by summarize filter mutate inner_join full_join
@@ -224,6 +224,7 @@ standardize <- function(data = NULL,
   if(is.null(threshold.n.clusters)) threshold.n.clusters <- ploidy.standardization + 1
 
   ## Filter by depth (min.depth / max.depth)
+  n.datapoints.start <- nrow(data)
   depth.rm <- 0L
   if (!is.null(min.depth) || !is.null(max.depth)) {
     depth_mask <- rep(FALSE, nrow(data))
@@ -440,7 +441,8 @@ standardize <- function(data = NULL,
                                        clusters.rm= clusters.rm,
                                        no.geno.info.rm = no.geno.info,
                                        n.markers.end = length(unique(baf_melt$MarkerName)),
-                                       n.markers.zscore.end = n.markers.zscore.end),
+                                       n.markers.zscore.end = n.markers.zscore.end,
+                                       n.datapoints.start = n.datapoints.start),
                            data = qploidy_data), class = "qploidy_standardization")
 
   if(!is.null(out_filename)) {
@@ -497,10 +499,14 @@ print.qploidy_standardization <- function(x, ...){
 
   # depth.rm row (may be absent in older objects)
   has_depth_rm <- "depth.rm" %in% names(x$filters)
-  n_total_dp   <- if (has_depth_rm) {
-    # total datapoints not stored; show count only (no %)
-    as.numeric(x$filters["depth.rm"])
-  } else NULL
+  n_depth_rm   <- if (has_depth_rm) as.numeric(x$filters["depth.rm"]) else NULL
+  # total datapoints (absent in older objects): count only, no %
+  n_dp_start <- if ("n.datapoints.start" %in% names(x$filters)) {
+    as.numeric(x$filters["n.datapoints.start"])
+  } else NA_real_
+  depth_rm_pct <- if (has_depth_rm && !is.na(n_dp_start) && n_dp_start > 0) {
+    paste0("(", round(n_depth_rm / n_dp_start * 100, 2), " %)")
+  } else "-"
 
   # samples.rm row (may be absent in older objects)
   has_samples_rm <- "samples.rm" %in% names(x$filters)
@@ -524,7 +530,7 @@ print.qploidy_standardization <- function(x, ...){
     c2 = c(x$filters["n.markers.start"],
            n.individuals,
            "-",
-           if (has_depth_rm) n_total_dp,
+           if (has_depth_rm) n_depth_rm,
            if (has_samples_rm) as.numeric(x$filters["samples.rm"]),
            x$filters["miss.rm"],
            x$filters["clusters.rm"],
@@ -534,7 +540,7 @@ print.qploidy_standardization <- function(x, ...){
     c3 = c("(100%)",
            "-",
            paste0("(", x$filters["geno.prob.rm"], " %)"),
-           if (has_depth_rm) "-",
+           if (has_depth_rm) depth_rm_pct,
            if (has_samples_rm) "-",
            paste0("(", round(x$filters["miss.rm"]    / x$filters["n.markers.start"] * 100, 2), " %)"),
            paste0("(", round(x$filters["clusters.rm"] / x$filters["n.markers.start"] * 100, 2), " %)"),
@@ -675,6 +681,66 @@ write_qploidy_standardization <- function(qploidy_standardization_object, out_fi
   vroom_write(info, file = out_filename, col_names = T)
   vroom_write(filters, file = out_filename, append = TRUE, col_names = T)
   vroom_write(qploidy_standardization_object$data, file = out_filename, append = TRUE, col_names = T)
+}
+
+#' Recover raw input data.frames from a qploidy_standardization object
+#'
+#' Extracts the `data`, `genos` and `geno.pos` data.frames, formatted as
+#' required by \code{\link{standardize}}, from an object of class
+#' `qploidy_standardization` (as returned by \code{\link{standardize}},
+#' \code{\link{re_standardize}} or \code{\link{read_qploidy_standardization}}).
+#'
+#' @details
+#' The returned objects reflect the data stored in the standardization object,
+#' which is not always identical to the original inputs:
+#' \itemize{
+#'   \item `genos` has no `prob` column, because genotype probabilities are not
+#'     stored. Calls removed by the `threshold.geno.prob` or depth filters, and
+#'     calls of markers removed by the `threshold.missing.geno` filter, are `NA`.
+#'   \item Reference samples are identified as samples with at least one
+#'     non-missing genotype call; all their rows are returned in `genos`.
+#'   \item If `min.depth`/`max.depth` were used, the filtered `R` and `ratio`
+#'     values are `NA` in `data`.
+#'   \item Samples removed by `threshold.missing.samples` are not present.
+#'   \item `geno.pos` only includes markers with chromosome information.
+#' }
+#'
+#' @param qploidy_standardization An object of class `qploidy_standardization`.
+#'
+#' @return A list with three data.frames:
+#'   \item{data}{columns MarkerName, SampleName, X, Y, R, ratio}
+#'   \item{genos}{columns MarkerName, SampleName, geno}
+#'   \item{geno.pos}{columns MarkerName, Chromosome, Position}
+#'
+#' @examples
+#' # std <- standardize(data, genos, geno.pos, ploidy.standardization = 4)
+#' # raw <- standardized2raw(std)
+#' # std2 <- standardize(raw$data, raw$genos, raw$geno.pos, ploidy.standardization = 4)
+#'
+#' @export
+standardized2raw <- function(qploidy_standardization) {
+  if (!inherits(qploidy_standardization, "qploidy_standardization"))
+    stop("The provided object is not of class 'qploidy_standardization'.")
+
+  std_data <- as.data.frame(qploidy_standardization$data)
+
+  required_cols <- c("MarkerName", "SampleName", "X", "Y", "R", "ratio", "geno", "Chr", "Position")
+  missing_cols <- setdiff(required_cols, colnames(std_data))
+  if (length(missing_cols) > 0)
+    stop("The 'data' element is missing column(s): ", paste(missing_cols, collapse = ", "), ".")
+
+  data <- std_data[, c("MarkerName", "SampleName", "X", "Y", "R", "ratio")]
+
+  ref_samples <- unique(std_data$SampleName[!is.na(std_data$geno)])
+  genos <- std_data[std_data$SampleName %in% ref_samples, c("MarkerName", "SampleName", "geno")]
+
+  geno.pos <- std_data[!duplicated(std_data$MarkerName), c("MarkerName", "Chr", "Position")]
+  geno.pos <- geno.pos[!is.na(geno.pos$Chr), ]
+  colnames(geno.pos) <- c("MarkerName", "Chromosome", "Position")
+
+  rownames(data) <- rownames(genos) <- rownames(geno.pos) <- NULL
+
+  list(data = data, genos = genos, geno.pos = geno.pos)
 }
 
 
