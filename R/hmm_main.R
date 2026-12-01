@@ -1680,8 +1680,8 @@ write_hmm_CN <- function(hmm_CN, prefix, max_samples_per_batch = NULL, batches =
 #' @return An object of class 'hmm_CN'.
 #' @export
 read_hmm_CN <- function(by_marker_file, by_window_file , params_file) {
-  by_window <- fread(by_window_file, data.table = FALSE)
-  by_marker <- fread(by_marker_file, data.table = FALSE)
+  by_window <- fread_gz(by_window_file, data.table = FALSE)
+  by_marker <- fread_gz(by_marker_file, data.table = FALSE)
 
   # Input checks for by_window columns
   required_cols_window <- c(

@@ -6,6 +6,7 @@
 * Organize skills to optmize token usage
 * Add percentage of removed datapoints by depth filtering in print.standardization
 * Add Qploidy2 version to generated VCF header by export_VCF
+* `read_hmm_CN()` now reads the `.csv.gz` files written by `write_hmm_CN()` without the `R.utils` package. Before, `data.table::fread()` stopped with an error asking to install `R.utils`.
 
 # Qploidy2 1.26.1
 

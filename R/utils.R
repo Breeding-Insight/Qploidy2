@@ -133,6 +133,40 @@ is_compressed_file <- function(file_path) {
   }
 }
 
+#' Read a delimited file with fread, decompressing gzip without R.utils
+#'
+#' `data.table::fread()` needs the `R.utils` package to read `.gz` files.
+#' This helper decompresses gzip files to a temporary file with base R
+#' connections first, so `.gz` files written by the package (e.g. by
+#' `write_hmm_CN()`) can be read without `R.utils`. URLs and other inputs are
+#' passed to `fread()` unchanged.
+#'
+#' @param file Path of the file to read.
+#' @param ... Further arguments passed to `data.table::fread()`.
+#'
+#' @return The output of `data.table::fread()`.
+#'
+#' @importFrom data.table fread
+#' @keywords internal
+fread_gz <- function(file, ...) {
+  if (file.exists(file) &&
+      identical(is_compressed_file(file), "gzip (.gz)")) {
+    plain_file <- tempfile(fileext = ".txt")
+    on.exit(unlink(plain_file), add = TRUE)
+    con_in <- gzfile(file, "rb")
+    con_out <- file(plain_file, "wb")
+    repeat {
+      chunk <- readBin(con_in, "raw", n = 1e7)
+      if (length(chunk) == 0) break
+      writeBin(chunk, con_out)
+    }
+    close(con_in)
+    close(con_out)
+    file <- plain_file
+  }
+  fread(file, ...)
+}
+
 
 #' print qploidy_area_ploidy_estimation object
 #'
