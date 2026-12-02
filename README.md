@@ -47,18 +47,34 @@ A minimal workflow, assuming `data`, `genos`, and `geno.pos` are already prepare
 ``` r
 library(Qploidy2)
 
+# Load example file
+vcf_path_web <- "https://github.com/Breeding-Insight/BIGapp-PanelHub/raw/refs/heads/long_seq/alfalfa/GenoBrew_example/20201030_BI_Alfalfa_allsnps_F1.vcf.gz"
+download.file(vcf_path_web, destfile = "20201030_BI_Alfalfa_allsnps_F1.vcf.gz")
+vcf_path_local <- "20201030_BI_Alfalfa_allsnps_F1.vcf.gz"
+
+# Prepare input files
+data <- qploidy_read_vcf(vcf_path_local)
+genos <- qploidy_read_vcf(vcf_path_local, geno = TRUE)
+geno.pos <- qploidy_read_vcf(vcf_path_local, geno.pos = TRUE)
+
+# Standardize allele total depth and ratio into zcore and BAF
 std <- standardize(data = data, genos = genos, geno.pos = geno.pos,
                    ploidy.standardization = 4)
 
+# Run BAF mixture models and Hidden Markov Model to estimate CN
 res <- hmm_estimate_CN_multi(qploidy_standarize_result = std,
                              cn_grid = 2:6, n_cores = 2)
 
+# Filter CN calls by quality
 filt  <- filter_hmm_CN(res, min_CN_reliability = 0.5)
 
+# Check results with tables and plots
 count_types(filt)
+karyotype_notation(filt)
 compare_cn_track_summary(filt)
 plot_karyotype(filt, sample_name = "Sample1")
 plot_cn_track(hmm_CN = filt, qploidy_standarize_result = std, sample_id = "Sample1")
+
 write_hmm_CN(filt, prefix = "my_results")
 ```
 
@@ -157,7 +173,7 @@ This work was funded in part by the Robert E. Basye Endowment in Rose Genetics, 
 
 Supported by [Breeding Insight](https://www.breedinginsight.org/).
 
-### Use of AI tools
+## Use of AI tools
 
 Parts of the code, unit tests, and documentation of `Qploidy2` were developed with the
 assistance of [GitHub Copilot](https://github.com/features/copilot) and

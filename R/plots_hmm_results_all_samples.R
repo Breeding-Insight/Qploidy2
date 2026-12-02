@@ -4,7 +4,7 @@ if (getRversion() >= "2.15.1") utils::globalVariables(c(
   "CN_call", "CN_reliability", "Sample", "Chr", "Start", "End", "post_max",
   "w_baf", "n_het", "n_snps", "total_bp", "w",
   # compare_cn_track_summary
-  "w_len", "tot", "n_cn", "dom_cn", "sample_cn", "cell_type", "cn_label",
+  "w_len", "tot", "n_cn", "dom_cn", "CN_cell", "sample_cn", "cell_type", "cn_label",
   "has_mixed", "has_aneuploid", "sample_type", "y_pos", "prev_cn", "prev_type",
   "line_y", "mid_y", "lbl", "x_pos"
 ))
@@ -14,7 +14,8 @@ if (getRversion() >= "2.15.1") utils::globalVariables(c(
 #' Plots CNV windows as horizontal segments for multiple samples, faceted by chromosome.
 #' Segments are colored by copy number (CN_call) using a high-contrast palette:
 #' baseline CN (most frequent, weighted by window length) is shown in gray; losses are blue;
-#' gains are red. Transparency reflects CN reliability (CN_reliability; falls back to post_max).
+#' gains are red. CN 0 windows (stored as \code{NA} in \code{CN_call}) are black and
+#' labelled "0/NA". Transparency reflects CN reliability (CN_reliability; falls back to post_max).
 #'
 #' @param hmm_CN An object of class hmm_CN (output from hmm_estimate_CN), containing a result data frame with columns: Sample, Chr, Start, End, CN_call, post_max, etc.
 #' @param samples_to_plot Character vector of sample IDs to include. If NULL, the first sample in the data is plotted.
@@ -30,7 +31,7 @@ if (getRversion() >= "2.15.1") utils::globalVariables(c(
 #'
 #' @importFrom dplyr filter group_by summarise arrange desc mutate left_join
 #' @importFrom ggplot2 ggplot geom_segment geom_tile geom_point facet_wrap
-#' @importFrom ggplot2 scale_x_continuous scale_color_manual scale_alpha scale_fill_gradient
+#' @importFrom ggplot2 scale_x_continuous scale_color_manual scale_fill_gradient
 #' @importFrom ggplot2 labs theme_bw theme aes
 #' @importFrom ggplot2 element_blank element_rect element_text
 #' @importFrom ggpubr ggarrange get_legend
@@ -131,17 +132,29 @@ compare_cn_track <- function(hmm_CN,
   } else {
     plot_df$w <- pmax(0, plot_df$End - plot_df$Start)
     cn_totals <- plot_df |>
+      filter(!is.na(.data$CN_call)) |>
       group_by(.data$CN_call) |>
       summarise(total_bp = sum(.data$w, na.rm = TRUE), .groups = "drop") |>
       arrange(desc(.data$total_bp))
     baseline_cn <- cn_totals$CN_call[1]
   }
 
-  cn_levels <- sort(unique(plot_df$CN_call))
-  plot_df$CN_call <- factor(plot_df$CN_call, levels = cn_levels)
+  # palette for called CNs
+  cn_levels <- sort(unique(plot_df$CN_call[!is.na(plot_df$CN_call)]))
+  cn_pal <- make_cn_palette_dark(cn_levels, baseline_cn)
 
-  # palette
-  cn_pal <- make_cn_palette_dark(levels(plot_df$CN_call), baseline_cn)
+  # CN = 0 windows are stored as NA by hmm_estimate_CN(). Give them their own
+  # level and color; otherwise ggplot draws them in its default NA gray,
+  # which looks the same as the gray baseline CN.
+  na_label <- "0/NA"
+  if (anyNA(plot_df$CN_call)) {
+    cn_levels <- c(cn_levels, na_label)
+    cn_pal <- c(cn_pal, setNames("#000000", na_label))
+  }
+  plot_df$CN_call <- factor(
+    ifelse(is.na(plot_df$CN_call), na_label, as.character(plot_df$CN_call)),
+    levels = as.character(cn_levels)
+  )
 
   # Order chromosomes by extracting the numeric part and sorting accordingly
   chr_levels <- unique(plot_df$Chr)
@@ -164,7 +177,7 @@ compare_cn_track <- function(hmm_CN,
       aes(
         x = .data$Start, xend = .data$End,
         y = .data$Sample, yend = .data$Sample,
-        color = .data$CN_call, alpha = .data$CN_reliability
+        color = .data$CN_call, 
       ),
       linewidth = 4,
       lineend = "butt"
@@ -179,7 +192,6 @@ compare_cn_track <- function(hmm_CN,
       drop = FALSE,
       name = "CN"
     ) +
-    scale_alpha(range = c(0.35, 1), guide = "none") +
     labs(y = NULL) +
     theme_bw() +
     theme(
@@ -400,7 +412,10 @@ compare_cn_track <- function(hmm_CN,
 #' further sub-ordered as euploid -> aneuploid -> segmental.  Chromosomes whose
 #' windows carry mixed CN (segmental aneuploidy) are shown in purple; others
 #' use the same blue/gray/red palette as \code{\link{compare_cn_track}}.
-#' Strong black lines separate CN blocks; medium dashed lines separate
+#' Chromosomes whose main CN is 0 (windows stored with \code{CN_call} and
+#' \code{z} set to \code{NA}) are shown in black and classified as in
+#' \code{\link{count_types}}; chromosomes masked by \code{\link{filter_hmm_CN}}
+#' are left blank. Strong black lines separate CN blocks; medium dashed lines separate
 #' sub-blocks.  Sub-block labels appear to the right of the matrix.
 #'
 #' @param hmm_CN     An object of class \code{hmm_CN}.
@@ -494,15 +509,21 @@ compare_cn_track_summary <- function(hmm_CN,
     baseline_cn <- as.integer(gray_CN)
   } else {
     bdf <- cnv_df %>%
+      filter(!is.na(CN_call)) %>%
       group_by(CN_call) %>%
       summarise(tot = sum(w_len), .groups = "drop") %>%
       arrange(desc(tot))
     baseline_cn <- bdf$CN_call[1]
   }
 
+  # CN 0 windows (stored as NA) are counted as CN 0 in the cells; windows
+  # masked by filter_hmm_CN() stay NA
+  cnv_df$CN_cell <- .cn_with_zero(cnv_df)
+
   # ---- CN colour palette ----
-  all_cns <- sort(unique(as.integer(cnv_df$CN_call)))
-  below   <- all_cns[all_cns < baseline_cn]
+  # CN 0 is black, as in compare_cn_track(); other CNs below the baseline blue
+  all_cns <- sort(unique(cnv_df$CN_cell))
+  below   <- all_cns[all_cns < baseline_cn & all_cns != 0L]
   above   <- all_cns[all_cns > baseline_cn]
   blues   <- c("#08306b", "#2171b5", "#6baed6")
   reds    <- c("#67000d", "#cb181d", "#fc9272")
@@ -511,6 +532,7 @@ compare_cn_track_summary <- function(hmm_CN,
   if (length(above) > 3) reds  <- colorRampPalette(reds,  space = "Lab")(length(above))
   else if (length(above) > 0) reds  <- reds[seq_len(length(above))]
   cn_pal <- c(
+    if (0L %in% all_cns) c("0" = "#000000"),
     if (length(below) > 0) setNames(blues, as.character(below)),
     setNames("#888888", as.character(baseline_cn)),
     if (length(above) > 0) setNames(reds,  as.character(above))
@@ -526,8 +548,8 @@ compare_cn_track_summary <- function(hmm_CN,
   cell_df <- cnv_df %>%
     group_by(Sample, Chr) %>%
     summarise(
-      n_cn   = n_distinct(CN_call, na.rm = TRUE),
-      dom_cn = .mode(CN_call),
+      n_cn   = n_distinct(CN_cell, na.rm = TRUE),
+      dom_cn = .mode(CN_cell),
       .groups = "drop"
     ) %>%
     filter(!is.na(dom_cn)) %>%

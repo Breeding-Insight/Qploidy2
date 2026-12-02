@@ -2,7 +2,7 @@
 if (getRversion() >= "2.15.1") utils::globalVariables(c(
   "CN_call", "Sample", "Chr", "n_cn", "dom_cn", "sample_cn", "cell_type",
   "has_mixed", "has_aneuploid", "sample_type", "expected_cn", "called_frac",
-  "Start", "End"
+  "Start", "End", "CN_cell", "unresolved"
 ))
 
 
@@ -182,6 +182,14 @@ filter_hmm_CN <- function(hmm_CN,
 #'     (segmental/partial aneuploidy).}
 #' }
 #'
+#' CN 0 windows, stored by \code{\link{hmm_estimate_CN}} with \code{CN_call}
+#' and \code{z} set to \code{NA}, count as CN 0: a chromosome that is all
+#' CN 0 makes the sample aneuploid, and one that is partly CN 0 makes it
+#' segmental. Windows masked by \code{\link{filter_hmm_CN}} keep their
+#' \code{z} and stay missing. With \code{sex_system} set, CN 0 on a sex
+#' chromosome is compared to the CN expected for the inferred sex (e.g. no Y
+#' in a female is euploid). The sample-level CN ignores CN 0 windows.
+#'
 #' @param hmm_CN  An object of class \code{hmm_CN}.
 #' @param chromosomes  Optional character vector. If supplied, only these
 #'   chromosomes are used for classification.
@@ -278,13 +286,16 @@ count_types <- function(hmm_CN, chromosomes = NULL, samplesID = NULL,
     filter(!is.na(sample_cn))
 
   # Chromosomes mostly without calls (e.g. masked by filter_hmm_CN()) are left
-  # unclassified, so they don't take the CN of the small part that remains
+  # unclassified, so they don't take the CN of the small part that remains.
+  # CN 0 windows (stored as NA) count as called CN 0 here, so nullisomic
+  # chromosomes or segments are classified; the sample CN above ignores them.
   has_pos <- all(c("Start", "End") %in% names(bw))
+  bw$CN_cell <- .cn_with_zero(bw)
   cell_df <- bw %>%
     group_by(Sample, Chr) %>%
-    summarise(n_cn = n_distinct(CN_call, na.rm = TRUE), dom_cn = .mode(CN_call),
-              called_frac = if (has_pos) .called_fraction(CN_call, Start, End)
-                            else .called_fraction(CN_call),
+    summarise(n_cn = n_distinct(CN_cell, na.rm = TRUE), dom_cn = .mode(CN_cell),
+              called_frac = if (has_pos) .called_fraction(CN_cell, Start, End)
+                            else .called_fraction(CN_cell),
               .groups = "drop") %>%
     filter(!is.na(dom_cn), called_frac >= min_called_fraction)
 
@@ -333,11 +344,20 @@ count_types <- function(hmm_CN, chromosomes = NULL, samplesID = NULL,
     # is only flagged in $sex (mixed CN within a chromosome still counts)
     unresolved_sex <- kn$SexChr %in% "?" & kn$ChrType != "autosome"
     exp_df$expected_cn[unresolved_sex] <- NA_integer_
+    exp_df$unresolved <- unresolved_sex
     cell_df <- cell_df %>%
       left_join(sample_cn_df, by = "Sample") %>%
       left_join(exp_df, by = c("Sample", "Chr")) %>%
-      # Sex chromosomes of unknown complement are compared to themselves (not flagged)
-      mutate(expected_cn = dplyr::coalesce(as.integer(expected_cn), as.integer(dom_cn)))
+      # Sex chromosomes of unknown complement are compared to themselves (not
+      # flagged). Autosomes karyotype_notation() has no row for (e.g. all CN 0
+      # and no by_marker) are compared to the sample CN; sex chromosomes
+      # without a row (e.g. Y in a female) to themselves.
+      mutate(expected_cn = dplyr::case_when(
+        !is.na(expected_cn) ~ as.integer(expected_cn),
+        unresolved %in% TRUE ~ as.integer(dom_cn),
+        Chr %in% unlist(sex_chr) ~ as.integer(dom_cn),
+        TRUE ~ as.integer(sample_cn)
+      ))
     sex_df <- unique(data.frame(Sample = kn$SampleName, Sex = kn$Sex, SexChr = kn$SexChr,
                                 SexChrConsistent = kn$SexChrConsistent,
                                 SexHetCN = kn$SexHetCN, SexHetScore = kn$SexHetScore,

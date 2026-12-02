@@ -236,6 +236,27 @@ test_that("hmm_estimate_CN, plot_cn_track, and other HMM functions work as expec
 
 })
 
+test_that("compare_cn_track colors CN 0 (NA) windows apart from the baseline", {
+  bw <- data.frame(
+    Sample = "S1",
+    Chr = rep(c("chr1", "chr2", "chr3"), each = 2),
+    Start = rep(c(1, 1e6), 3),
+    End = rep(c(1e6, 2e6), 3),
+    CN_call = c(2L, 2L, 2L, 2L, NA, NA),
+    post_max = 1,
+    CN_reliability = 1
+  )
+  obj <- structure(list(by_window = bw), class = "hmm_CN")
+
+  p <- compare_cn_track(obj, samples_to_plot = "S1", add_het = FALSE)
+  built <- ggplot2::ggplot_build(p)
+  cols <- built$data[[1]]$colour
+
+  expect_equal(levels(p$data$CN_call), c("2", "0/NA"))
+  expect_equal(unique(cols[p$data$CN_call == "2"]), "#888888")
+  expect_equal(unique(cols[p$data$CN_call == "0/NA"]), "#000000")
+})
+
 test_that("hmm_estimate_CN additional argument coverage", {
   set.seed(123)
   vcf_file <- tempfile(fileext = ".vcf")
@@ -280,6 +301,47 @@ test_that("hmm_estimate_CN additional argument coverage", {
   expect_true(is.data.frame(res_rr$by_window))
   expect_true(nrow(res_rr$by_window) > 0)
   expect_true(all(c("Sample", "Chr", "WindowID", "CN_call") %in% names(res_rr$by_window)))
+
+  # --- rerun_overall_ploidy keeps a user-provided exp_ploidy ---
+  # Tetraploid2 triggers the rerun here and its BAF model selects CN 4; the
+  # rerun used to drop exp_ploidy and return 4.
+  rr_args <- list(
+    qploidy_standarize_result = simu_std, sample_id = "Tetraploid2",
+    snps_per_window = 10, min_snps_per_window = 5, cn_grid = 0:4, M = 21,
+    z_only = TRUE
+  )
+  msgs <- character(0)
+  res_ep <- withCallingHandlers(
+    do.call(hmm_estimate_CN, c(rr_args, exp_ploidy = 2, verbose = TRUE)),
+    message = function(m) {
+      msgs <<- c(msgs, conditionMessage(m))
+      invokeRestart("muffleMessage")
+    }
+  )
+  expect_true(any(grepl("Rerunning overall ploidy", msgs)))
+  expect_false(any(grepl("best CN from BAF model", msgs)))
+  expect_equal(res_ep$params$exp_ploidy, 2)
+  res_na <- do.call(hmm_estimate_CN, c(rr_args, exp_ploidy = NA, verbose = FALSE))
+  expect_equal(res_na$params$exp_ploidy, 4)
+
+  # --- non-monotonic mu pruning with a single window left keeps matrices ---
+  # Tetraploid3: the CN0 pre-pass leaves one window, then EM gives CN4 the
+  # same mean as CN2. Used to stop with "incorrect number of dimensions".
+  msgs <- character(0)
+  res_nm <- withCallingHandlers(
+    hmm_estimate_CN(
+      qploidy_standarize_result = simu_std, sample_id = "Tetraploid3",
+      snps_per_window = 10, min_snps_per_window = 5, cn_grid = 0:4, M = 21,
+      exp_ploidy = 2, verbose = TRUE
+    ),
+    message = function(m) {
+      msgs <<- c(msgs, conditionMessage(m))
+      invokeRestart("muffleMessage")
+    }
+  )
+  expect_true(any(grepl("non-monotonic z means", msgs)))
+  expect_s3_class(res_nm, "hmm_CN")
+  expect_equal(sum(!is.na(res_nm$by_window$CN_call)), 1)
 
   # --- selected_model: pre-computed BAF model is passed in directly ---
   baf_vec <- simu_std$data$baf[simu_std$data$SampleName == sample]
@@ -411,6 +473,38 @@ test_that(".resolve_min_snps handles NULL, scalar and named inputs", {
   expect_silent(.resolve_min_snps(c(Y = 3), d, chr_subset = "A", verbose = FALSE))
   expect_error(.resolve_min_snps(c(10, 20), d, verbose = FALSE), "single value")
   expect_error(.resolve_min_snps(0, d, verbose = FALSE), "positive")
+})
+
+test_that("hmm_estimate_CN drops markers with no chromosome instead of failing", {
+  set.seed(123)
+  vcf_file <- tempfile(fileext = ".vcf")
+  simulate_vcf(seed = 123, file_path = vcf_file,
+               n_tetraploid = 5, n_diploid = 2, n_triploid = 2, n_markers = 50)
+  data      <- qploidy_read_vcf(vcf_file)
+  genos     <- qploidy_read_vcf(vcf_file, geno = TRUE)
+  genos     <- genos[grep("Tetraploid", genos$SampleName), ]
+  genos.pos <- qploidy_read_vcf(vcf_file, geno.pos = TRUE)
+  simu_std  <- standardize(data = data, genos = genos, geno.pos = genos.pos,
+                           ploidy.standardization = 4, threshold.n.clusters = 3,
+                           n.cores = 1, verbose = FALSE)
+  # unplaced markers: no chromosome and no position
+  unplaced <- unique(simu_std$data$MarkerName)[1:10]
+  simu_std$data$Chr[simu_std$data$MarkerName %in% unplaced] <- NA
+  simu_std$data$Position[simu_std$data$MarkerName %in% unplaced] <- NA
+  sample <- unique(simu_std$data$SampleName)[1]
+
+  for (z_only in c(TRUE, FALSE)) {
+    res <- hmm_estimate_CN(qploidy_standarize_result = simu_std,
+                           sample_id = sample, cn_grid = 0:5, M = 21,
+                           exp_ploidy = 4, z_only = z_only, verbose = FALSE)
+    expect_s3_class(res, "hmm_CN")
+    expect_false(anyNA(res$by_window$Chr))
+    expect_false(any(unplaced %in% res$by_marker$MarkerName))
+  }
+
+  d <- data.frame(Chr = c("A", NA, "A"), Position = c(1, 2, NA))
+  expect_equal(nrow(.drop_unplaced_markers(d, verbose = FALSE)), 1)
+  expect_error(.drop_unplaced_markers(d[2:3, ], verbose = FALSE), "No markers")
 })
 
 test_that("hmm_estimate_CN scores Y presence from raw depth before filtering", {

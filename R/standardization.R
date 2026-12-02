@@ -60,6 +60,7 @@ globalVariables(c("theta", "R", "geno", "Var1", "array.id",
 ##' @param filter_R Logical. If TRUE, calculates Z-scores only for markers that passed the BAF filters (missing data and number of clusters) (default: FALSE).
 ##' @param min.depth Numeric or NULL. Minimum read depth (R) threshold. Datapoints with R below this value will have their allele ratio set to missing and be excluded from BAF and Z-score computations. Default is NULL (no filtering).
 ##' @param max.depth Numeric or NULL. Maximum read depth (R) threshold. Datapoints with R above this value will have their allele ratio set to missing and be excluded from BAF and Z-score computations. Default is NULL (no filtering).
+##' @param zscore.exclude.reference Optional `data.frame` with columns `MarkerName` and `SampleName`. The R values of these marker x sample pairs are not used to compute the per-marker mean and standard deviation of the Z-scores; they still receive a Z-score. Passed to \code{\link{get_zscore}} as `exclude.reference`. Default is NULL (all reference samples in `genos` are used).
 ##'
 ##' @return An object of class `qploidy_standardization` (list) with the following components:
 ##'   - info: Named vector of standardization parameters
@@ -106,7 +107,8 @@ standardize <- function(data = NULL,
                         cluster_median = TRUE,
                         filter_R = FALSE,
                         min.depth = NULL,
-                        max.depth = NULL){
+                        max.depth = NULL,
+                        zscore.exclude.reference = NULL){
 
   missing_inputs <- c(
     if (is.null(data))                    "data",
@@ -404,9 +406,12 @@ standardize <- function(data = NULL,
   vmsg("Generating z scores", verbose = verbose, level = 0, type = ">>")
   # Z-score mean/sd come from the reference samples in genos only
   reference.samples <- unique(genos$SampleName)
+  # Marker x sample pairs in zscore.exclude.reference are left out of the reference
   if(filter_R)
-    zscore <- get_zscore(data[which(data$MarkerName %in% keep.mks),], geno.pos, reference.samples)
-  else zscore <- get_zscore(data, geno.pos, reference.samples)
+    zscore <- get_zscore(data[which(data$MarkerName %in% keep.mks),], geno.pos,
+                         reference.samples, exclude.reference = zscore.exclude.reference)
+  else zscore <- get_zscore(data, geno.pos, reference.samples,
+                            exclude.reference = zscore.exclude.reference)
 
   vmsg("Z scores ready!", verbose = verbose, level = 1, type = ">>")
   n.markers.zscore.end <- length(unique(zscore$MarkerName[!is.na(zscore$z)]))
@@ -812,6 +817,12 @@ standardized2raw <- function(qploidy_standardization) {
 ##'   3. Cluster number filter: Markers with fewer than `threshold.n.clusters` clusters are removed.
 ##'   4. Genomic info filter: Markers lacking chromosome or position info are removed.
 ##'
+##' Z-scores are recomputed with a reference that leaves out the marker x sample pairs
+##' whose `CN_call` in `hmm_CN_multi$by_marker` differs from `ploidy.standardization`
+##' or is `NA` (e.g. CN 0). Their R values are not used for the per-marker mean and
+##' standard deviation, but they still receive a Z-score. Markers on chromosomes not
+##' analysed by the HMM keep all samples as reference.
+##'
 ##' @examples
 ##' # Example usage:
 ##' # hmm_CN_multi <- hmm_estimate_CN_multi(...)
@@ -933,6 +944,16 @@ re_standardize <- function(data = NULL,
     if (verbose) cat("threshold.n.clusters not provided, using:", threshold.n.clusters, "\n")
   }
 
+  # Marker x sample pairs whose HMM CN call differs from ploidy.standardization
+  # (or is NA, e.g. CN 0) are left out of the z-score reference mean and sd
+  by_marker <- hmm_CN_multi$by_marker
+  z_excl_idx <- which(is.na(by_marker$CN_call) |
+                        by_marker$CN_call != ploidy.standardization)
+  zscore_exclude <- by_marker[z_excl_idx, c("MarkerName", "SampleName")]
+  vmsg("Datapoints left out of the z-score reference (CN call different from %s): %s",
+       verbose = verbose, level = 1, type = ">>",
+       ploidy.standardization, nrow(zscore_exclude))
+
   re_qploidy_standardization <- standardize(
     data = data,
     genos = genos,
@@ -952,7 +973,8 @@ re_standardize <- function(data = NULL,
     cluster_median = cluster_median,
     verbose = verbose,
     min.depth = min.depth,
-    max.depth = max.depth
+    max.depth = max.depth,
+    zscore.exclude.reference = zscore_exclude
   )
 
   return(re_qploidy_standardization)

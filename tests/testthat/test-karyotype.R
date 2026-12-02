@@ -619,6 +619,35 @@ test_that("count_types does not count XY males as aneuploid", {
   expect_output(print(sexed), "Sex: female 1 \\| male 2")
 })
 
+test_that("count_types: CN 0 on a female Y is expected, on an autosome is not", {
+  # F = XX female, Y windows CN 0; N = XX female with Chr02 also CN 0
+  # CN 0 is stored as CN_call = NA and z = NA by hmm_estimate_CN()
+  mk <- function(s, cn) data.frame(
+    Sample = s, Chr = rep(names(cn), each = 2), WindowID = rep(1:2, length(cn)),
+    Start = rep(c(1, 5e6), length(cn)), End = rep(c(4e6, 9e6), length(cn)),
+    CN_call = rep(unlist(cn), each = 2), stringsAsFactors = FALSE)
+  bw <- rbind(
+    mk("F", list(Chr01 = 2L, Chr02 = 2L, ChrX = 2L, ChrPAR = 2L, ChrY = NA)),
+    mk("N", list(Chr01 = 2L, Chr02 = NA, ChrX = 2L, ChrPAR = 2L, ChrY = NA)))
+  bw$z <- ifelse(is.na(bw$CN_call), NA_real_, 0)
+  hmm <- structure(list(by_window = bw,
+                        params_samples = list(F = het_params(FALSE),
+                                              N = het_params(FALSE))),
+                   class = "hmm_CN")
+
+  # without by_marker
+  ct <- count_types(hmm, sex_system = "XY", sex_chr = xy_chr)
+  expect_equal(ct$euploid, "F")
+  expect_equal(ct$aneuploid, "N")
+
+  # with by_marker (karyotype_notation() gives Y an expected CN of 0)
+  hmm$by_marker <- data.frame(SampleName = bw$Sample, Chr = bw$Chr,
+                              Position = bw$Start, CN_call = bw$CN_call)
+  ct <- count_types(hmm, sex_system = "XY", sex_chr = xy_chr)
+  expect_equal(ct$euploid, "F")
+  expect_equal(ct$aneuploid, "N")
+})
+
 test_that("sex settings stored in hmm_CN params are used by default", {
   df <- make_sex_df(list(F = list(X = 2L, PAR = 2L),
                          M = list(X = 1L, PAR = 2L)))

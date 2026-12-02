@@ -93,4 +93,12 @@ Definitions used:
   \item{segmental}{At least one chromosome has windows with mixed CN
     (segmental/partial aneuploidy).}
 }
+
+CN 0 windows, stored by \code{\link{hmm_estimate_CN}} with \code{CN_call}
+and \code{z} set to \code{NA}, count as CN 0: a chromosome that is all
+CN 0 makes the sample aneuploid, and one that is partly CN 0 makes it
+segmental. Windows masked by \code{\link{filter_hmm_CN}} keep their
+\code{z} and stay missing. With \code{sex_system} set, CN 0 on a sex
+chromosome is compared to the CN expected for the inferred sex (e.g. no Y
+in a female is euploid). The sample-level CN ignores CN 0 windows.
 }

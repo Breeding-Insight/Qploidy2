@@ -57,6 +57,29 @@ mode <- function(x) {
   mean(called)
 }
 
+#' CN calls with CN 0 windows restored
+#'
+#' `hmm_estimate_CN()` stores CN 0 windows with `CN_call = NA` and `z = NA`.
+#' Windows masked by [filter_hmm_CN()] also have `CN_call = NA`, but keep
+#' their `z`. This returns `CN_call` with the CN 0 windows set to `0`, so they
+#' can be told apart from masked windows. Samples without any `z` value (e.g.
+#' results imported from other tools) are returned unchanged.
+#'
+#' @param bw A `by_window` data frame with `Sample` and `CN_call`, and
+#'   optionally `z`.
+#'
+#' @return An integer vector of CN calls, one per row of `bw`.
+#' @keywords internal
+#' @noRd
+.cn_with_zero <- function(bw) {
+  cn <- as.integer(as.character(bw$CN_call))
+  if (!"z" %in% names(bw) || length(cn) == 0L) return(cn)
+  has_z <- !is.na(bw$z)
+  sample_has_z <- ave(has_z, as.character(bw$Sample), FUN = any)
+  cn[is.na(cn) & !has_z & sample_has_z] <- 0L
+  cn
+}
+
 #' Check a `min_called_fraction` argument
 #' @keywords internal
 #' @noRd

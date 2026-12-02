@@ -940,6 +940,8 @@ hmm_estimate_CN_nQuack <- function(
   .warn_sex_min_depth(qploidy_standarize_result, sex_system, sex_chr, sex_min_depth)
   sex_het_depth <- .sex_het_depth(d, sex_system, sex_chr, sex_min_depth, sex_min_markers)
 
+  d <- .drop_unplaced_markers(d, verbose = verbose)
+
   # Subset to requested chromosomes
   if (!is.null(chr)) {
     if (is.numeric(chr)) {
