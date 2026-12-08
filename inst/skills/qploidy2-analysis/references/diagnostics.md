@@ -1,6 +1,6 @@
 # Diagnostics (when CN reliability is low)
 
-Load this when many samples have mean `CN_reliability` < 0.5, when a few low samples need explaining, or before a full run on a dataset too large to re-run easily. Work through the steps to find the cause, change the relevant settings, and re-run the quick first pass in `SKILL.md`. Start with the low-reliability samples.
+Load this when many samples have mean `CN_reliability` < 0.5, when a few low samples need explaining, or before a full run on a dataset too large to re-run easily. Work through the steps to find the cause, change the relevant settings, and re-run with your own script (Section 5 of `SKILL.md`). Start with the low-reliability samples.
 
 ## Understanding `CN_reliability`
 
@@ -137,14 +137,14 @@ After changing settings, re-run the quick first pass and check reliability again
 
 ## 5. Re-standardization
 
-After identifying euploid samples via HMM, re-standardize using them as the reference for improved BAF resolution:
+After identifying euploid samples via HMM, re-standardize using them as the reference for improved BAF resolution. `scripts/run_qploidy.R` already does this second pass. `re_standardize()` takes no `genos` argument: it reuses the original dosages stored in the HMM object and leaves out calls that differ from `ploidy.standardization`. Keep `use_estimated_dosages = FALSE` (default). `TRUE` re-derives dosages from the BAF, which repeats errors from the first standardization and can drop most markers for missing data.
 
 ```r
 re_std <- re_standardize(
   data                   = data,
   geno.pos               = geno.pos,
   hmm_CN_multi           = multi_esti_filtered,
-  use_estimated_dosages  = TRUE,
+  use_estimated_dosages  = FALSE,
   ploidy.standardization = 4,
   threshold.n.clusters   = 4,
   threshold.missing.geno = 0.9,
