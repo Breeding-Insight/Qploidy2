@@ -71,7 +71,7 @@ test_that("karyotype_notation reports deviating segment in ISCN notation", {
   seg_row <- out[out$SampleName == "S1" & out$ChrID == "Chr01", ]
   expect_false(is.na(seg_row$Segment))
   # Should contain the chr name, genomic coordinates, and the copy number
-  expect_equal(seg_row$Segment, "Chr01:g.1e+06_5e+06×2")
+  expect_equal(seg_row$Segment, "Chr01:g.1e+06_5e+06x2")
 })
 
 test_that("karyotype_notation Segment is NA for unaffected chromosomes", {
@@ -94,7 +94,7 @@ test_that("karyotype_notation ignores missing CN calls by default", {
   out <- karyotype_notation(df)
   expect_equal(nrow(out), 6L)
   seg <- out$Segment[out$SampleName == "S1" & out$ChrID == "Chr01"]
-  expect_equal(seg, "Chr01:g.1e+06_5e+06×2")
+  expect_equal(seg, "Chr01:g.1e+06_5e+06x2")
   expect_true(all(is.na(out$Segment[out$SampleName == "S2"])))
   expect_true(is.na(out$ChrCN[out$SampleName == "S2" & out$ChrID == "Chr03"]))
 
@@ -490,7 +490,7 @@ test_that("segmental X is resolved with the Y depth evidence", {
   expect_true(unique(del$SexChrConsistent))
   expect_equal(unique(del$SexHetCN), 0L)
   expect_equal(del$ExpectedCN[del$ChrID == "ChrX"], 2L)
-  expect_match(del$Segment[del$ChrID == "ChrX"], "×1$")   # the deleted region
+  expect_match(del$Segment[del$ChrID == "ChrX"], "x1$")   # the deleted region
 
   # Y present, PAR 2, X 1 on one arm and 2 on the larger rest: XY male with a
   # partial X duplication (modal X = 2 alone would give "?")
@@ -499,7 +499,7 @@ test_that("segmental X is resolved with the Y depth evidence", {
   expect_equal(unique(dup$SexChr), "XY")
   expect_true(unique(dup$SexChrConsistent))
   expect_equal(dup$ExpectedCN[dup$ChrID == "ChrX"], 1L)
-  expect_match(dup$Segment[dup$ChrID == "ChrX"], "×2$")   # the duplicated region
+  expect_match(dup$Segment[dup$ChrID == "ChrX"], "x2$")   # the duplicated region
 
   # No X segment agrees with the depth evidence: still "?"
   expect_equal(unique(seg_x(3L, 1L, 2L, FALSE)$SexChr), "?")
@@ -617,6 +617,35 @@ test_that("count_types does not count XY males as aneuploid", {
                c("female", "male", "male"))
   expect_equal(sexed$sex$SexHetScore[match(c("F", "M"), sexed$sex$Sample)], c("0/9", "6/9"))
   expect_output(print(sexed), "Sex: female 1 \\| male 2")
+})
+
+test_that("count_types: CN 0 on a female Y is expected, on an autosome is not", {
+  # F = XX female, Y windows CN 0; N = XX female with Chr02 also CN 0
+  # CN 0 is stored as CN_call = NA and z = NA by hmm_estimate_CN()
+  mk <- function(s, cn) data.frame(
+    Sample = s, Chr = rep(names(cn), each = 2), WindowID = rep(1:2, length(cn)),
+    Start = rep(c(1, 5e6), length(cn)), End = rep(c(4e6, 9e6), length(cn)),
+    CN_call = rep(unlist(cn), each = 2), stringsAsFactors = FALSE)
+  bw <- rbind(
+    mk("F", list(Chr01 = 2L, Chr02 = 2L, ChrX = 2L, ChrPAR = 2L, ChrY = NA)),
+    mk("N", list(Chr01 = 2L, Chr02 = NA, ChrX = 2L, ChrPAR = 2L, ChrY = NA)))
+  bw$z <- ifelse(is.na(bw$CN_call), NA_real_, 0)
+  hmm <- structure(list(by_window = bw,
+                        params_samples = list(F = het_params(FALSE),
+                                              N = het_params(FALSE))),
+                   class = "hmm_CN")
+
+  # without by_marker
+  ct <- count_types(hmm, sex_system = "XY", sex_chr = xy_chr)
+  expect_equal(ct$euploid, "F")
+  expect_equal(ct$aneuploid, "N")
+
+  # with by_marker (karyotype_notation() gives Y an expected CN of 0)
+  hmm$by_marker <- data.frame(SampleName = bw$Sample, Chr = bw$Chr,
+                              Position = bw$Start, CN_call = bw$CN_call)
+  ct <- count_types(hmm, sex_system = "XY", sex_chr = xy_chr)
+  expect_equal(ct$euploid, "F")
+  expect_equal(ct$aneuploid, "N")
 })
 
 test_that("sex settings stored in hmm_CN params are used by default", {

@@ -93,6 +93,36 @@ test_that("get_zscore uses only reference.samples for mean and sd", {
   expect_equal(result$z, (data$R - 100) / 10)
 })
 
+test_that("get_zscore leaves exclude.reference pairs out of mean and sd", {
+  data <- data.frame(MarkerName = rep(c("m1", "m2"), each = 4),
+                     SampleName = rep(paste0("S", 1:4), 2),
+                     R = c(100, 110, 90, 300,
+                           100, 110, 90, 300))
+  geno.pos <- data.frame(MarkerName = c("m1", "m2"), Chromosome = "1",
+                         Position = 1:2)
+  # S4 is excluded only for m1; m2 keeps all samples as reference
+  excl <- data.frame(MarkerName = "m1", SampleName = "S4")
+
+  result <- get_zscore(data, geno.pos, exclude.reference = excl)
+
+  r_m2 <- data$R[5:8]
+  expect_equal(result$z[result$MarkerName == "m1"], (data$R[1:4] - 100) / 10)
+  expect_equal(result$z[result$MarkerName == "m2"],
+               (r_m2 - mean(r_m2)) / sd(r_m2))
+
+  # Combines with reference.samples
+  result2 <- get_zscore(data, geno.pos, reference.samples = c("S1", "S2", "S4"),
+                        exclude.reference = excl)
+  expect_equal(result2$z[result2$MarkerName == "m1"],
+               (data$R[1:4] - 105) / sd(c(100, 110)))
+
+  # NULL and empty exclusions give the default result
+  expect_equal(get_zscore(data, geno.pos, exclude.reference = excl[0, ]),
+               get_zscore(data, geno.pos))
+  expect_error(get_zscore(data, geno.pos, exclude.reference = list(a = 1)),
+               "exclude.reference")
+})
+
 test_that("standardize runs and returns expected object", {
   fake_input <- simulate_standardization_input(n_markers = 10, n_samples = 5, ploidy = 2, seed = 2025)
 

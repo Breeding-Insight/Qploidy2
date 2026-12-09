@@ -83,6 +83,20 @@ globalVariables(c(
   new_grid
 }
 
+# Drop markers with no chromosome or position (e.g. unplaced markers).
+# They cannot be placed in a window: a missing Chr becomes an NA "chromosome"
+# that breaks min_snps_per_window and per-chromosome decoding.
+.drop_unplaced_markers <- function(d, verbose = TRUE) {
+  rm <- is.na(d$Chr) | is.na(d$Position)
+  if (any(rm)) {
+    d <- d[!rm, , drop = FALSE]
+    vmsg("Markers removed because of missing chromosome or position: %s",
+         verbose = verbose, level = 1, type = ">>", sum(rm))
+    if (nrow(d) == 0) stop("No markers with chromosome and position information remain.")
+  }
+  d
+}
+
 # Resolve min_snps_per_window into one threshold per chromosome in `d`.
 # Accepts NULL (dynamic), a single value, or a vector named by chromosome
 # (unnamed chromosomes fall back to the dynamic default).

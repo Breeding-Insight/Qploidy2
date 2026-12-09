@@ -59,6 +59,13 @@ plot_baf <- function(data_sample,
     } else {
       centromeres_df <- data.frame(Chr = names(centromeres), value = centromeres)
     }
+    # Keep the chromosome order of `data_sample` in the facets
+    if (is.factor(data_sample$Chr)) {
+      centromeres_df <- centromeres_df[centromeres_df$Chr %in%
+        levels(data_sample$Chr), , drop = FALSE]
+      centromeres_df$Chr <- factor(centromeres_df$Chr,
+                                   levels = levels(data_sample$Chr))
+    }
   }
 
   if (add_estimated_peaks || add_expected_peaks || colors) {
@@ -429,7 +436,8 @@ plot_baf_hist <- function(data_sample,
 #' @param x An object of class `qploidy_standardization`.
 #' @param sample Character string indicating the sample ID to plot.
 #' @param chr Character or numeric vector specifying the chromosomes to plot.
-#' Default is NULL (plots all chromosomes).
+#' Panels are drawn in the order given. Default is NULL (plots all
+#' chromosomes, sorted).
 #' @param type Character vector defining the plot types. Options include:
 #'   - `"all"`: Generates all available plot types.
 #'   - `"het"` / `"heterozygosity"` / `"heterozygous"`: Plots heterozygous
@@ -579,6 +587,10 @@ plot_qploidy_standardization <- function(x,
 
   if (nrow(data_sample) == 0) stop("Sample or chromosome not found.")
 
+  # Keep the chromosome order given in `chr` (facets follow factor levels)
+  chr <- unique(chr)
+  data_sample$Chr <- factor(data_sample$Chr, levels = chr)
+
   baf_sample <- data_sample %>% pivot_wider(
     names_from = SampleName,
     values_from = baf
@@ -621,6 +633,13 @@ plot_qploidy_standardization <- function(x,
       centromeres_df <- data.frame(Chr = names(centromeres), value = centromeres)
     }
 
+    # Split chromosomes into arms; keep the `chr` order for the arm levels
+    arm_levels <- unlist(lapply(as.character(chr), function(ch) {
+      if (ch %in% centromeres_df$Chr) paste0(ch, c(".1", ".2")) else ch
+    }))
+    baf_sample$Chr <- as.character(baf_sample$Chr)
+    zscore_sample$Chr <- as.character(zscore_sample$Chr)
+
     for (i in seq_along(centromeres)) {
       idx <- which(baf_sample$Chr == centromeres_df$Chr[i] &
         baf_sample$Position < centromeres_df$value[i])
@@ -637,6 +656,11 @@ plot_qploidy_standardization <- function(x,
         zscore_sample$Chr[idx] <- paste0(zscore_sample$Chr[idx], ".2")
       }
     }
+    baf_sample$Chr <- factor(baf_sample$Chr, levels = arm_levels)
+    zscore_sample$Chr <- factor(
+      zscore_sample$Chr,
+      levels = if (any(type == "zscore")) arm_levels else chr
+    )
   }
 
   if (any(type == "all" | type == "BAF_hist")) {
@@ -758,7 +782,8 @@ plot_qploidy_standardization <- function(x,
     data_sample$het_rate[which(het_var > 0 + het_interval &
       het_var < 1 - het_interval)] <- 1
 
-    data_sample_lst <- split.data.frame(data_sample, data_sample$Chr)
+    data_sample_lst <- split.data.frame(data_sample, data_sample$Chr,
+                                        drop = TRUE)
 
     for (j in seq_along(data_sample_lst)) {
       data_sample_lst[[j]]$window <- 1

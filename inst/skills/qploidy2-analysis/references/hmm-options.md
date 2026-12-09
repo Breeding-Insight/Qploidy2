@@ -8,7 +8,7 @@ Load this when the dataset needs more than the default HMM call: copy numbers ou
 
 | Route | Allowed `cn_grid` | Notes |
 |---|---|---|
-| Grid (`hmm_estimate_CN()`) | `0:10` | CN 1 scored with a BAF template (haploid/LOH). CN 0 (nullisomy) detected from z-scores only, through a z-only pre-pass, and returned as `NA` — meaningful for **array data** (probes keep background signal; tune `cn0_background_frac`). |
+| Grid (`hmm_estimate_CN()`) | `0:10` | CN 1 scored with a BAF template (haploid/LOH). CN 0 (nullisomy) detected from z-scores only, through a z-only pre-pass, and returned as `NA` (with `z` also `NA`; `count_types()` and `compare_cn_track_summary()` count these as CN 0, and `compare_cn_track()` draws them in black as "0/NA") — meaningful for **array data** (probes keep background signal; tune `cn0_background_frac`). |
 | nQuack (`hmm_estimate_CN_nQuack()`) | `1:6` | nQuack models 2–6; CN 1 via the `min_het_frac` rule. **CN 0 is not allowed** (sequencing data has no CN 0 background signal). |
 
 **Larger range → more false positives.** The initial z mean of each CN state is a ramp spread across the sample's observed z range, so every extra state in `cn_grid` shrinks the z distance between neighbouring states. Small depth fluctuations or noise can then be called as a different CN. Also, each extra state is one more alternative the HMM can choose. Recommendations:

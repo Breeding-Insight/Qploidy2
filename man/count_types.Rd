@@ -48,8 +48,8 @@ than this fraction of the span (sum of \code{End - Start + 1} over the
 sample's windows on that chromosome) has a CN call, e.g. because most
 windows were masked by \code{\link{filter_hmm_CN}}, are left unclassified:
 they do not make a sample euploid, aneuploid or segmental. The sample is
-classified from its other chromosomes, and is left out when none has
-enough calls. The sample-level CN still uses every called window.
+classified from its other chromosomes, and is listed in
+\code{$unclassified} when none has enough calls. The sample-level CN still uses every called window.
 Default \code{0.5}; \code{0} uses whatever calls remain (previous
 behaviour).}
 }
@@ -65,7 +65,12 @@ Invisibly returns a named list.  The top-level names are
   inspect. The mean uses the windows left after the \code{chromosomes} and
   \code{samplesID} filters and ignores windows with missing reliability
   (e.g. masked by \code{\link{filter_hmm_CN}}). It is empty when
-  \code{by_window} has no \code{CN_reliability} column. When
+  \code{by_window} has no \code{CN_reliability} column.
+  \code{$unclassified} holds the IDs of samples in \code{hmm_CN} (in
+  \code{by_window} or \code{params_samples}, after the \code{samplesID}
+  filter) that are in none of the types: their HMM fit returned no windows,
+  or none of their chromosomes had enough calls (see
+  \code{min_called_fraction}); their count is printed. When
   \code{sex_system} is set,
   \code{$sex} is a \code{data.frame} with \code{Sample}, \code{Sex},
   \code{SexChr}, \code{SexChrConsistent}, \code{SexHetCN} (estimated Y/W
@@ -93,4 +98,12 @@ Definitions used:
   \item{segmental}{At least one chromosome has windows with mixed CN
     (segmental/partial aneuploidy).}
 }
+
+CN 0 windows, stored by \code{\link{hmm_estimate_CN}} with \code{CN_call}
+and \code{z} set to \code{NA}, count as CN 0: a chromosome that is all
+CN 0 makes the sample aneuploid, and one that is partly CN 0 makes it
+segmental. Windows masked by \code{\link{filter_hmm_CN}} keep their
+\code{z} and stay missing. With \code{sex_system} set, CN 0 on a sex
+chromosome is compared to the CN expected for the inferred sex (e.g. no Y
+in a female is euploid). The sample-level CN ignores CN 0 windows.
 }

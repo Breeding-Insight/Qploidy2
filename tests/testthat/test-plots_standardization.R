@@ -214,6 +214,50 @@ test_that("plot_qploidy_standardization works when chr is specified by index", {
   expect_s3_class(p, "gg")
 })
 
+test_that("plot_baf and plot_baf_hist keep the factor order of Chr", {
+  std  <- make_std()
+  bsmp <- make_baf_sample(std)
+  chr_order <- rev(sort(unique(bsmp$Chr)))
+  bsmp$Chr <- factor(bsmp$Chr, levels = chr_order)
+
+  facet_order <- function(p) {
+    as.character(ggplot_build(p)$layout$layout$Chr)
+  }
+
+  p <- plot_baf(bsmp, area_single = 0.75, ploidy = 2,
+                add_expected_peaks = TRUE, colors = TRUE,
+                add_centromeres = TRUE,
+                centromeres = setNames(500000L, chr_order[length(chr_order)]))
+  expect_equal(facet_order(p), as.character(chr_order))
+
+  p <- plot_baf_hist(bsmp, area_single = 0.75, ploidy = 2,
+                     add_estimated_peaks = TRUE, add_expected_peaks = TRUE,
+                     colors = TRUE)
+  expect_equal(facet_order(p), as.character(chr_order))
+})
+
+test_that("plot_qploidy_standardization plots chromosomes in the chr order", {
+  std  <- make_std()
+  chrs <- rev(sort(unique(std$data$Chr)))
+
+  plots <- list()
+  local_mocked_bindings(
+    ggarrange = function(plotlist, ...) {
+      plots <<- plotlist
+      ggplot2::ggplot()
+    },
+    annotate_figure = function(p, ...) p
+  )
+  plot_qploidy_standardization(std, sample = "S1", chr = chrs, ploidy = 2,
+                               type = c("het", "BAF", "zscore", "BAF_hist",
+                                        "ratio", "R"))
+  for (p in plots) {
+    expect_equal(as.character(ggplot_build(p)$layout$layout$Chr),
+                 as.character(chrs))
+  }
+  expect_length(plots, 6)
+})
+
 test_that("plot_qploidy_standardization works with centromeres", {
   std  <- make_std()
   chrs <- unique(std$data$Chr)

@@ -140,6 +140,44 @@ test_that("re_standardize output contains expected columns", {
   expect_true(all(expected_cols %in% names(result$data)))
 })
 
+test_that("re_standardize z reference leaves out datapoints with CN != ploidy", {
+  fixtures <- local_fixtures()
+  bm <- fixtures$multi_res$by_marker
+  # the fixture must have at least one non-tetraploid call for this test
+  expect_true(any(is.na(bm$CN_call) | bm$CN_call != 4))
+
+  result <- re_standardize(
+    data                   = fixtures$data,
+    geno.pos               = fixtures$geno_pos,
+    hmm_CN_multi           = fixtures$multi_res,
+    ploidy.standardization = 4,
+    threshold.n.clusters   = 3,
+    n.cores                = 1,
+    verbose                = FALSE
+  )
+
+  # Expected z: reference = samples in by_marker, minus pairs with CN != 4
+  excl <- bm[is.na(bm$CN_call) | bm$CN_call != 4, c("MarkerName", "SampleName")]
+  expected <- get_zscore(fixtures$data, fixtures$geno_pos,
+                         reference.samples = unique(bm$SampleName),
+                         exclude.reference = excl)
+  got <- result$data[, c("MarkerName", "SampleName", "z")]
+  cmp <- merge(got, expected[, c("MarkerName", "SampleName", "z")],
+               by = c("MarkerName", "SampleName"), suffixes = c(".got", ".exp"))
+  expect_equal(nrow(cmp), nrow(fixtures$data))
+  expect_equal(cmp$z.got, cmp$z.exp)
+
+  # Markers with an excluded pair get a different z than with all samples
+  old <- get_zscore(fixtures$data, fixtures$geno_pos,
+                    reference.samples = unique(bm$SampleName))
+  mk <- unique(excl$MarkerName)[1]
+  expect_false(isTRUE(all.equal(
+    cmp$z.got[cmp$MarkerName == mk],
+    old$z[old$MarkerName == mk][match(cmp$SampleName[cmp$MarkerName == mk],
+                                      old$SampleName[old$MarkerName == mk])]
+  )))
+})
+
 test_that("re_standardize filters slot has required names", {
   fixtures <- local_fixtures()
 

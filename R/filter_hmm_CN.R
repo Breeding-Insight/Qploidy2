@@ -2,7 +2,7 @@
 if (getRversion() >= "2.15.1") utils::globalVariables(c(
   "CN_call", "Sample", "Chr", "n_cn", "dom_cn", "sample_cn", "cell_type",
   "has_mixed", "has_aneuploid", "sample_type", "expected_cn", "called_frac",
-  "Start", "End"
+  "Start", "End", "CN_cell", "unresolved"
 ))
 
 
@@ -182,6 +182,14 @@ filter_hmm_CN <- function(hmm_CN,
 #'     (segmental/partial aneuploidy).}
 #' }
 #'
+#' CN 0 windows, stored by \code{\link{hmm_estimate_CN}} with \code{CN_call}
+#' and \code{z} set to \code{NA}, count as CN 0: a chromosome that is all
+#' CN 0 makes the sample aneuploid, and one that is partly CN 0 makes it
+#' segmental. Windows masked by \code{\link{filter_hmm_CN}} keep their
+#' \code{z} and stay missing. With \code{sex_system} set, CN 0 on a sex
+#' chromosome is compared to the CN expected for the inferred sex (e.g. no Y
+#' in a female is euploid). The sample-level CN ignores CN 0 windows.
+#'
 #' @param hmm_CN  An object of class \code{hmm_CN}.
 #' @param chromosomes  Optional character vector. If supplied, only these
 #'   chromosomes are used for classification.
@@ -209,8 +217,8 @@ filter_hmm_CN <- function(hmm_CN,
 #'   sample's windows on that chromosome) has a CN call, e.g. because most
 #'   windows were masked by \code{\link{filter_hmm_CN}}, are left unclassified:
 #'   they do not make a sample euploid, aneuploid or segmental. The sample is
-#'   classified from its other chromosomes, and is left out when none has
-#'   enough calls. The sample-level CN still uses every called window.
+#'   classified from its other chromosomes, and is listed in
+#'   \code{$unclassified} when none has enough calls. The sample-level CN still uses every called window.
 #'   Default \code{0.5}; \code{0} uses whatever calls remain (previous
 #'   behaviour).
 #'
@@ -225,7 +233,12 @@ filter_hmm_CN <- function(hmm_CN,
 #'   inspect. The mean uses the windows left after the \code{chromosomes} and
 #'   \code{samplesID} filters and ignores windows with missing reliability
 #'   (e.g. masked by \code{\link{filter_hmm_CN}}). It is empty when
-#'   \code{by_window} has no \code{CN_reliability} column. When
+#'   \code{by_window} has no \code{CN_reliability} column.
+#'   \code{$unclassified} holds the IDs of samples in \code{hmm_CN} (in
+#'   \code{by_window} or \code{params_samples}, after the \code{samplesID}
+#'   filter) that are in none of the types: their HMM fit returned no windows,
+#'   or none of their chromosomes had enough calls (see
+#'   \code{min_called_fraction}); their count is printed. When
 #'   \code{sex_system} is set,
 #'   \code{$sex} is a \code{data.frame} with \code{Sample}, \code{Sex},
 #'   \code{SexChr}, \code{SexChrConsistent}, \code{SexHetCN} (estimated Y/W
@@ -259,6 +272,14 @@ count_types <- function(hmm_CN, chromosomes = NULL, samplesID = NULL,
   sex_chr    <- sex$sex_chr
   bw <- hmm_CN$by_window
 
+  # Every sample of the object, including those whose HMM fit returned no
+  # windows (hmm_estimate_CN_multi() keeps them in params_samples)
+  all_samples <- unique(c(as.character(bw$Sample),
+                          names(hmm_CN$params_samples)))
+  all_samples <- all_samples[!is.na(all_samples) & nzchar(all_samples)]
+  if (!is.null(samplesID))
+    all_samples <- all_samples[all_samples %in% samplesID]
+
   if (!is.null(chromosomes))
     bw <- bw[bw$Chr %in% chromosomes, ]
   if (!is.null(samplesID))
@@ -278,13 +299,16 @@ count_types <- function(hmm_CN, chromosomes = NULL, samplesID = NULL,
     filter(!is.na(sample_cn))
 
   # Chromosomes mostly without calls (e.g. masked by filter_hmm_CN()) are left
-  # unclassified, so they don't take the CN of the small part that remains
+  # unclassified, so they don't take the CN of the small part that remains.
+  # CN 0 windows (stored as NA) count as called CN 0 here, so nullisomic
+  # chromosomes or segments are classified; the sample CN above ignores them.
   has_pos <- all(c("Start", "End") %in% names(bw))
+  bw$CN_cell <- .cn_with_zero(bw)
   cell_df <- bw %>%
     group_by(Sample, Chr) %>%
-    summarise(n_cn = n_distinct(CN_call, na.rm = TRUE), dom_cn = .mode(CN_call),
-              called_frac = if (has_pos) .called_fraction(CN_call, Start, End)
-                            else .called_fraction(CN_call),
+    summarise(n_cn = n_distinct(CN_cell, na.rm = TRUE), dom_cn = .mode(CN_cell),
+              called_frac = if (has_pos) .called_fraction(CN_cell, Start, End)
+                            else .called_fraction(CN_cell),
               .groups = "drop") %>%
     filter(!is.na(dom_cn), called_frac >= min_called_fraction)
 
@@ -333,11 +357,20 @@ count_types <- function(hmm_CN, chromosomes = NULL, samplesID = NULL,
     # is only flagged in $sex (mixed CN within a chromosome still counts)
     unresolved_sex <- kn$SexChr %in% "?" & kn$ChrType != "autosome"
     exp_df$expected_cn[unresolved_sex] <- NA_integer_
+    exp_df$unresolved <- unresolved_sex
     cell_df <- cell_df %>%
       left_join(sample_cn_df, by = "Sample") %>%
       left_join(exp_df, by = c("Sample", "Chr")) %>%
-      # Sex chromosomes of unknown complement are compared to themselves (not flagged)
-      mutate(expected_cn = dplyr::coalesce(as.integer(expected_cn), as.integer(dom_cn)))
+      # Sex chromosomes of unknown complement are compared to themselves (not
+      # flagged). Autosomes karyotype_notation() has no row for (e.g. all CN 0
+      # and no by_marker) are compared to the sample CN; sex chromosomes
+      # without a row (e.g. Y in a female) to themselves.
+      mutate(expected_cn = dplyr::case_when(
+        !is.na(expected_cn) ~ as.integer(expected_cn),
+        unresolved %in% TRUE ~ as.integer(dom_cn),
+        Chr %in% unlist(sex_chr) ~ as.integer(dom_cn),
+        TRUE ~ as.integer(sample_cn)
+      ))
     sex_df <- unique(data.frame(Sample = kn$SampleName, Sex = kn$Sex, SexChr = kn$SexChr,
                                 SexChrConsistent = kn$SexChrConsistent,
                                 SexHetCN = kn$SexHetCN, SexHetScore = kn$SexHetScore,
@@ -387,6 +420,7 @@ count_types <- function(hmm_CN, chromosomes = NULL, samplesID = NULL,
       )
     }), ifelse(all_cns == 1L, "1x or inbred", paste0(all_cns, "x"))),
     low_reliability = low_rel,
+    unclassified = setdiff(all_samples, as.character(sample_class$Sample)),
     .summary  = sample_class   # stored for print.count_types; not intended for direct use
   )
   attr(result, "min_mean_reliability") <- min_mean_reliability
@@ -445,6 +479,12 @@ print.count_types <- function(x, ...) {
       "  Low CN reliability samples: %d (mean < %s; see $low_reliability)\n",
       length(x$low_reliability),
       format(attr(x, "min_mean_reliability"))
+    ))
+  }
+  if (length(x$unclassified) > 0) {
+    cat(sprintf(
+      "  Unclassified samples: %d (no HMM result or too few calls; see $unclassified)\n",
+      length(x$unclassified)
     ))
   }
   cat(strrep("=", 52), "\n\n", sep = "")

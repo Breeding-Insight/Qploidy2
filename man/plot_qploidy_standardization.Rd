@@ -33,7 +33,8 @@ plot_qploidy_standardization(
 \item{sample}{Character string indicating the sample ID to plot.}
 
 \item{chr}{Character or numeric vector specifying the chromosomes to plot.
-Default is NULL (plots all chromosomes).}
+Panels are drawn in the order given. Default is NULL (plots all
+chromosomes, sorted).}
 
 \item{type}{Character vector defining the plot types. Options include:
 - `"all"`: Generates all available plot types.

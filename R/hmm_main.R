@@ -55,7 +55,7 @@ if (getRversion() >= "2.15.1") utils::globalVariables(c("ll_em", "ll_hist"))
 #' @param sex_chr Named list mapping sex-chromosome groups to chromosome IDs in the data, e.g. \code{list(X = "ChrX", Y = "ChrY", PAR = "ChrX_PAR")}. Allowed names: \code{X}, \code{Y}, \code{PAR} for \code{"XY"}; \code{Z}, \code{W}, \code{PAR} for \code{"ZW"}; \code{X} for \code{"X0"}; not used for \code{"none"} or \code{"haplodiploid"}. \code{X}/\code{Z} and \code{Y}/\code{W} hold markers specific to that chromosome; \code{PAR} holds pseudoautosomal markers. For \code{"XY"}/\code{"ZW"}, \code{Y} (or \code{W}) or both \code{X} (or \code{Z}) and \code{PAR} are required. Stored in \code{params} together with \code{sex_system}. Default \code{NULL}.
 #' @param sex_min_depth Numeric. For \code{"XY"}/\code{"ZW"} with \code{sex_chr$Y} (or \code{sex_chr$W}): a Y/W-specific marker counts as covered when its depth \code{R} is greater than this value. Y/W-specific markers are usually removed by standardization (no reference clusters when the reference set is single-sex), so presence of Y/W is scored from raw depth on all markers of those chromosomes, before any filtering (including \code{chr}). Depth set to missing by \code{min.depth} in \code{\link{standardize}} counts as uncovered, so a warning is given when \code{sex_min_depth} is lower than that \code{min.depth}. Default \code{6}.
 #' @param sex_min_markers Integer. Minimum number of covered Y/W-specific markers (see \code{sex_min_depth}) for Y/W to be considered present. The result is stored in \code{params$sex_het_depth} (\code{n_covered}, \code{n_markers}, \code{score}, e.g. \code{"5/9"}, and \code{present}) and used by \code{\link{karyotype_notation}}, \code{\link{plot_karyotype}}, \code{\link{count_types}}, and \code{\link{compare_cn_track_summary}} to infer sex. Default \code{2}.
-#' @param rerun_overall_ploidy Logical. If \code{TRUE}, after the initial HMM run the function identifies markers whose window-level CN call disagrees with the sample-wide mode CN, removes them, and reruns \code{hmm_estimate_CN} (with \code{rerun_overall_ploidy = FALSE}) to obtain a cleaner overall ploidy estimate. Useful when a few aneuploid segments would otherwise bias the genome-wide BAF model. Default \code{FALSE}.
+#' @param rerun_overall_ploidy Logical. If \code{TRUE}, after the initial HMM run the function identifies markers whose window-level CN call disagrees with the sample-wide mode CN, removes them, and reruns \code{hmm_estimate_CN} (with \code{rerun_overall_ploidy = FALSE}) to obtain a cleaner overall ploidy estimate. Useful when a few aneuploid segments would otherwise bias the genome-wide BAF model. A user-provided \code{exp_ploidy} is kept in the rerun; otherwise the rerun takes it from the BAF model refitted without the removed markers. Default \code{TRUE}.
 #' @param recycled_obj_rerun_overall_ploidy Named list for internal use during the recursive call triggered by
 #'   \code{rerun_overall_ploidy = TRUE}. Contains two elements:
 #'   \describe{
@@ -259,6 +259,8 @@ hmm_estimate_CN <- function(
     .warn_sex_min_depth(qploidy_standarize_result, sex_system, sex_chr, sex_min_depth)
     sex_het_depth <- .sex_het_depth(d, sex_system, sex_chr, sex_min_depth, sex_min_markers)
 
+    d <- .drop_unplaced_markers(d, verbose = verbose)
+
     # subset to chromosomes
     if (!is.null(chr)) {
       if (is.numeric(chr)) {
@@ -346,6 +348,8 @@ hmm_estimate_CN <- function(
     )
   }
 
+  # Keep the user's value so the rerun_overall_ploidy pass uses it too
+  user_exp_ploidy <- exp_ploidy
   # Use exp_ploidy argument if provided, otherwise use selected_model$best$best_cn
   if (is.null(exp_ploidy) || (length(exp_ploidy) == 1 && is.na(exp_ploidy))) {
     exp_ploidy <- selected_model$best$best_cn
@@ -886,11 +890,12 @@ hmm_estimate_CN <- function(
     if (0 %in% cn_grid && cn0_background_frac > 0 && "0" %in% names(mu) && "1" %in% names(mu))
       mu["0"] <- mu["0"] + cn0_background_frac * (mu["1"] - mu["0"])
     K <- length(cn_grid)
-    ll_baf_matrix <- ll_baf_matrix[, valid_idx]
+    # drop = FALSE: one window or one state left must stay a matrix
+    ll_baf_matrix <- ll_baf_matrix[, valid_idx, drop = FALSE]
     ll_baf_em     <- ll_baf_matrix[em_perm, , drop = FALSE]
     pi0 <- pi0[valid_idx]
     state_ids <- state_ids[valid_idx]
-    A <- A[valid_idx, valid_idx]
+    A <- A[valid_idx, valid_idx, drop = FALSE]
     vmsg("Some ploidies were removed due to non-monotonic z means", verbose = verbose, level = 2, type = ">>")
     vmsg("Rerunning EM with updated cn_grid", verbose = verbose, level = 1, type = ">>")
     rm_res <- em_hmm_cn(
@@ -1282,7 +1287,7 @@ hmm_estimate_CN <- function(
       z_only = z_only,
       baf_only = baf_only,
       verbose = verbose,
-      exp_ploidy = NULL,
+      exp_ploidy = user_exp_ploidy,
       rm_outliers = rm_outliers,
       outlier_alpha = outlier_alpha,
       selected_model = NULL,

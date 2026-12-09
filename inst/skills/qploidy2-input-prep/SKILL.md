@@ -28,10 +28,7 @@ This skill guides you through preparing the three required input objects for `Qp
 
 ## 2. Installation
 
-```r
-devtools::install_github("Breeding-Insight/Qploidy2")
-library(Qploidy2)
-```
+See Section 0 of `qploidy2-analysis` (a background install of the Imports only). **A VCF that already has `GT` and `AD` fields needs no preparation:** go straight to `qploidy2-analysis`, whose `scripts/run_qploidy.R` reads it.
 
 ## 3. Create the `data` Object
 

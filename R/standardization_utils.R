@@ -304,6 +304,14 @@ get_centers <- function(ratio_geno,
 #'   per-marker mean and standard deviation of `R`. Z-scores are returned for all samples.
 #'   If `NULL` (default), all samples are used as reference.
 #'
+#' @param exclude.reference Optional `data.frame` with columns `MarkerName` and
+#'   `SampleName`. The `R` values of these marker x sample pairs are left out of the
+#'   per-marker mean and standard deviation, even when the sample is in
+#'   `reference.samples`. These pairs still receive a z-score. Used by
+#'   \code{\link{re_standardize}} to leave out datapoints with a copy number call
+#'   different from the standardization ploidy. If `NULL` (default), no pairs are
+#'   excluded.
+#'
 #' @return A data.frame containing the following columns:
 #' \describe{
 #'   \item{MarkerName}{Marker ID.}
@@ -333,13 +341,32 @@ get_centers <- function(ratio_geno,
 #' @export
 get_zscore <- function(data = NULL,
                        geno.pos = NULL,
-                       reference.samples = NULL){
+                       reference.samples = NULL,
+                       exclude.reference = NULL){
 
   stopifnot(all(c("MarkerName", "SampleName", "R") %in% colnames(data)))
+
+  if (!is.null(exclude.reference) &&
+      (!is.data.frame(exclude.reference) ||
+       !all(c("MarkerName", "SampleName") %in% colnames(exclude.reference))))
+    stop("'exclude.reference' must be a data.frame with columns 'MarkerName' and 'SampleName', or NULL.")
 
   data$R[data$R == 0] <- NA
 
   data$is_ref <- if (is.null(reference.samples)) TRUE else data$SampleName %in% reference.samples
+
+  if (!is.null(exclude.reference) && nrow(exclude.reference) > 0) {
+    # Integer hashing of marker x sample pairs (avoids slow string paste);
+    # doubles keep the hash exact for large marker x sample products
+    mk_levels <- unique(c(data$MarkerName, exclude.reference$MarkerName))
+    sa_levels <- unique(c(data$SampleName, exclude.reference$SampleName))
+    n_sa      <- length(sa_levels)
+    data_hash <- as.numeric(match(data$MarkerName, mk_levels)) * n_sa +
+                 match(data$SampleName, sa_levels)
+    excl_hash <- as.numeric(match(exclude.reference$MarkerName, mk_levels)) * n_sa +
+                 match(exclude.reference$SampleName, sa_levels)
+    data$is_ref <- data$is_ref & !(data_hash %in% excl_hash)
+  }
 
   zscore <- data %>% group_by(MarkerName) %>%
     mutate(z = (R - mean(R[is_ref], na.rm = TRUE))/sd(R[is_ref], na.rm = TRUE)) %>%

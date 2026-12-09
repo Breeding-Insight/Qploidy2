@@ -135,6 +135,12 @@ Filtering steps include:
   2. Marker missingness filter: Markers with fraction of missing datapoints above `threshold.missing.geno` are removed.
   3. Cluster number filter: Markers with fewer than `threshold.n.clusters` clusters are removed.
   4. Genomic info filter: Markers lacking chromosome or position info are removed.
+
+Z-scores are recomputed with a reference that leaves out the marker x sample pairs
+whose `CN_call` in `hmm_CN_multi$by_marker` differs from `ploidy.standardization`
+or is `NA` (e.g. CN 0). Their R values are not used for the per-marker mean and
+standard deviation, but they still receive a Z-score. Markers on chromosomes not
+analysed by the HMM keep all samples as reference.
 }
 \examples{
 # Example usage:

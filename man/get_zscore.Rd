@@ -4,7 +4,12 @@
 \alias{get_zscore}
 \title{Calculate Z-Scores for Allele Intensities or Counts}
 \usage{
-get_zscore(data = NULL, geno.pos = NULL, reference.samples = NULL)
+get_zscore(
+  data = NULL,
+  geno.pos = NULL,
+  reference.samples = NULL,
+  exclude.reference = NULL
+)
 }
 \arguments{
 \item{data}{A data.frame containing signal intensity and ratio values with the following columns:
@@ -27,6 +32,14 @@ get_zscore(data = NULL, geno.pos = NULL, reference.samples = NULL)
 \item{reference.samples}{Optional character vector of sample IDs used to compute the
 per-marker mean and standard deviation of `R`. Z-scores are returned for all samples.
 If `NULL` (default), all samples are used as reference.}
+
+\item{exclude.reference}{Optional `data.frame` with columns `MarkerName` and
+`SampleName`. The `R` values of these marker x sample pairs are left out of the
+per-marker mean and standard deviation, even when the sample is in
+`reference.samples`. These pairs still receive a z-score. Used by
+\code{\link{re_standardize}} to leave out datapoints with a copy number call
+different from the standardization ploidy. If `NULL` (default), no pairs are
+excluded.}
 }
 \value{
 A data.frame containing the following columns:

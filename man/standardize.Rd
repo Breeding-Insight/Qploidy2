@@ -24,7 +24,8 @@ standardize(
   cluster_median = TRUE,
   filter_R = FALSE,
   min.depth = NULL,
-  max.depth = NULL
+  max.depth = NULL,
+  zscore.exclude.reference = NULL
 )
 }
 \arguments{
@@ -80,6 +81,8 @@ standardize(
 \item{min.depth}{Numeric or NULL. Minimum read depth (R) threshold. Datapoints with R below this value will have their allele ratio set to missing and be excluded from BAF and Z-score computations. Default is NULL (no filtering).}
 
 \item{max.depth}{Numeric or NULL. Maximum read depth (R) threshold. Datapoints with R above this value will have their allele ratio set to missing and be excluded from BAF and Z-score computations. Default is NULL (no filtering).}
+
+\item{zscore.exclude.reference}{Optional `data.frame` with columns `MarkerName` and `SampleName`. The R values of these marker x sample pairs are not used to compute the per-marker mean and standard deviation of the Z-scores; they still receive a Z-score. Passed to \code{\link{get_zscore}} as `exclude.reference`. Default is NULL (all reference samples in `genos` are used).}
 }
 \value{
 An object of class `qploidy_standardization` (list) with the following components:

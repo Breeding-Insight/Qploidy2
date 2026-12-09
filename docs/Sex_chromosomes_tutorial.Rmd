@@ -658,7 +658,7 @@ kn_unsplit[kn_unsplit$ChrID == "ChrX",
 
 The male is still called `XY`, because most of the X is X-specific. But the
 PAR, where he has two copies, is now reported as a segmental gain of the X
-(`ChrX:g.10000_...×2`) that he does not have. In a species with a large PAR,
+(`ChrX:g.10000_...x2`) that he does not have. In a species with a large PAR,
 the PAR can even become the most common copy number of the X and make every
 male look like XXY.
 

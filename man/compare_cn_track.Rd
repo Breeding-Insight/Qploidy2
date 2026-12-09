@@ -42,5 +42,6 @@ A ggplot/ggarrange object (static), or a plotly figure when \code{interactive = 
 Plots CNV windows as horizontal segments for multiple samples, faceted by chromosome.
 Segments are colored by copy number (CN_call) using a high-contrast palette:
 baseline CN (most frequent, weighted by window length) is shown in gray; losses are blue;
-gains are red. Transparency reflects CN reliability (CN_reliability; falls back to post_max).
+gains are red. CN 0 windows (stored as \code{NA} in \code{CN_call}) are black and
+labelled "0/NA". Transparency reflects CN reliability (CN_reliability; falls back to post_max).
 }

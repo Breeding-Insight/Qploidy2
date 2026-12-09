@@ -279,17 +279,77 @@ test_that("count_types and karyotype_notation leave mostly masked chromosomes un
   # a sample where no chromosome has enough calls is not classified
   hmm_all <- hmm
   hmm_all$by_window <- bw[bw$Sample == "S1" & bw$Chr == "Chr1", ]
-  expect_length(unlist(count_types(hmm_all)[c("euploid", "aneuploid", "segmental")]), 0)
+  ct_all <- count_types(hmm_all)
+  expect_length(unlist(ct_all[c("euploid", "aneuploid", "segmental")]), 0)
+  expect_equal(ct_all$unclassified, "S1")
+  expect_output(print(ct_all), "Unclassified samples: 1")
+  expect_length(ct$unclassified, 0)
 
   # karyotype_notation: no ChrCN for Chr1, but the CN 6 segment is reported
   kn <- karyotype_notation(hmm, sample_name = "S1")
   expect_true(is.na(kn$ChrCN[kn$ChrID == "Chr1"]))
   expect_equal(kn$ChrCN[kn$ChrID != "Chr1"], c(4, 4))
-  expect_equal(kn$Segment[kn$ChrID == "Chr1"], "Chr1:g.1_100×6")
+  expect_equal(kn$Segment[kn$ChrID == "Chr1"], "Chr1:g.1_100x6")
   expect_equal(unique(kn$Ploidy), 4)
   kn0 <- karyotype_notation(hmm, sample_name = "S1", min_called_fraction = 0)
   expect_equal(kn0$ChrCN[kn0$ChrID == "Chr1"], 6)
   expect_error(karyotype_notation(hmm, min_called_fraction = NA), "between 0 and 1")
+})
+
+test_that("count_types lists samples whose HMM fit failed as unclassified", {
+  # S3 failed in hmm_estimate_CN_multi(): no windows, NULL entry in params_samples
+  bw <- data.frame(Sample = rep(c("S1", "S2"), each = 2), Chr = "Chr1",
+                   WindowID = 1:2, Start = c(1, 101), End = c(100, 200),
+                   CN_call = 4, CN_reliability = 0.9)
+  hmm <- structure(list(by_window = bw,
+                        params_samples = list(S1 = list(), S2 = list(), S3 = NULL)),
+                   class = "hmm_CN")
+  ct <- count_types(hmm)
+  expect_setequal(ct$euploid, c("S1", "S2"))
+  expect_equal(ct$unclassified, "S3")
+  # samplesID filter applies to unclassified samples too
+  expect_length(count_types(hmm, samplesID = c("S1", "S2"))$unclassified, 0)
+})
+
+test_that("count_types and compare_cn_track_summary count CN 0 windows", {
+  # Diploids, Chr3 differs:
+  #   EU   all CN 2
+  #   NULL Chr3 CN 0 (CN_call and z NA)       -> aneuploid
+  #   HALF Chr3 half CN 2, half CN 0          -> segmental
+  #   MASK Chr3 masked (CN_call NA, z kept)   -> euploid (Chr3 unclassified)
+  #   IMP  imported, no z at all, Chr3 NA     -> euploid (NA not read as CN 0)
+  ids <- c("EU", "NULL", "HALF", "MASK", "IMP")
+  bw <- expand.grid(WindowID = 1:2, Chr = c("Chr1", "Chr2", "Chr3"),
+                    Sample = ids, stringsAsFactors = FALSE)
+  bw$Start <- ifelse(bw$WindowID == 1, 1, 501)
+  bw$End <- ifelse(bw$WindowID == 1, 500, 1000)
+  bw$CN_call <- 2L
+  bw$z <- 0
+  bw$CN_reliability <- 0.9
+  chr3 <- bw$Chr == "Chr3"
+  bw$CN_call[chr3 & bw$Sample %in% c("NULL", "MASK", "IMP")] <- NA
+  bw$z[chr3 & bw$Sample == "NULL"] <- NA
+  bw$CN_call[chr3 & bw$Sample == "HALF" & bw$WindowID == 2] <- NA
+  bw$z[chr3 & bw$Sample == "HALF" & bw$WindowID == 2] <- NA
+  bw$z[bw$Sample == "IMP"] <- NA
+  hmm <- structure(list(by_window = bw, params = list()), class = "hmm_CN")
+
+  ct <- count_types(hmm)
+  expect_setequal(ct$euploid, c("EU", "MASK", "IMP"))
+  expect_equal(ct$aneuploid, "NULL")
+  expect_equal(ct$segmental, "HALF")
+  expect_equal(unique(ct$.summary$sample_cn), 2L)
+
+  g <- compare_cn_track_summary(hmm, sex_system = NULL)
+  tiles <- g$layers[[1]]$data
+  expect_equal(as.character(tiles$cn_label[tiles$Sample == "NULL" &
+                                             tiles$Chr == "Chr3"]), "CN=0")
+  expect_equal(as.character(tiles$cn_label[tiles$Sample == "HALF" &
+                                             tiles$Chr == "Chr3"]), "Mixed")
+  expect_false(any(tiles$Sample %in% c("MASK", "IMP") & tiles$Chr == "Chr3"))
+  fills <- ggplot2::ggplot_build(g)$data[[1]]$fill
+  expect_equal(unique(fills[tiles$cn_label == "CN=0"]), "#000000")
+  expect_equal(unique(fills[tiles$cn_label == "CN=2"]), "#888888")
 })
 
 test_that("count_types lists samples with low mean CN_reliability", {

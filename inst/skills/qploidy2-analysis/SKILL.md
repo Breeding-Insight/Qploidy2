@@ -1,184 +1,140 @@
 ---
 name: qploidy2-analysis
-description: "Step-by-step workflow for running Qploidy2: quick standardization + HMM copy number estimation, CN reliability check (cutoff 0.5), filtering, population summary, dosage calling, and export. Reference files cover diagnostics when reliability is low, plots and their interpretation, HMM options (cn_grid, mixed ploidy, sex chromosomes, nQuack), and export details."
+description: "Run Qploidy2 to check ploidy and copy number (aneuploidy, segmental changes) in a population. For a VCF with GT and AD fields, one bundled script (scripts/run_qploidy.R) does standardization, HMM copy number calling, CN_reliability filtering (cutoff 0.5) and a per-sample/per-chromosome report. Also covers install, interpreting results, dosage calling and export. Reference files cover diagnostics when reliability is low, plots, HMM options (cn_grid, mixed ploidy, sex chromosomes, nQuack) and export details."
 ---
 
 # Qploidy2 Analysis Workflow
 
-This skill covers the analysis after input preparation (see `qploidy2-input-prep` for creating `data`, `genos`, and `genos.pos`). The same basic workflow runs offline in `vignette("Qploidy2_workflow", package = "Qploidy2")`. Full tutorials (online, real data): [alfalfa tutorial](https://Breeding-Insight.github.io/Qploidy2/Qploidy_alfalfa_tutorial.html) (grid route) and [nQuack tutorial](https://Breeding-Insight.github.io/Qploidy2/Qploidy2_nQuack_tutorial.html) (sequencing data only).
+## Use few steps
 
-## Workflow strategy: run first, diagnose if needed
+For a VCF with `GT` and `AD` fields, a ploidy or copy-number question needs about four steps:
 
-Standardization and the HMM are fast for most datasets, so **run them first with reasonable defaults** (Section 1) and use `CN_reliability` to decide whether the results can be trusted (Section 2). Only when reliability is low, load `references/diagnostics.md`, fix the cause, and re-run.
+1. Check that Qploidy2 is installed. If it isn't, start the install in the background (Section 0).
+2. Read the dataset README and the VCF header to learn the expected ploidy, the parents and the format.
+3. Run `scripts/run_qploidy.R` (Section 1). It needs no code changes.
+4. Answer from its printed report (Section 2).
 
+Don't load `qploidy2-input-prep` for such a VCF: it is needed only for array files, or for a VCF without `GT` dosages. Don't load the reference files, write inspection scripts or make plots unless Section 2 says to.
+
+## 0. Setup
+
+```sh
+Rscript -e 'packageVersion("Qploidy2")'   # 1.27.2 or newer: skip the install
 ```
-standardize() → hmm_estimate_CN_multi() → check CN_reliability
-   ├─ mean CN_reliability ≥ 0.5 for most samples → filter, summarize, export (Sections 3–6)
-   └─ low CN_reliability → references/diagnostics.md → re-run Section 1
+
+If it is missing or older than 1.27.2 (older versions re-standardize without leaving aneuploid segments out of the reference), install it **in the background** (it can take 5–20 min from source) and do step 2 meanwhile. Install only the `Imports`: never pass `dependencies = TRUE`, which also pulls in `Suggests` (plotly, testthat, rmarkdown…) and doubles the time.
+
+```sh
+nohup Rscript -e '
+options(repos = c(CRAN = "https://cloud.r-project.org"), Ncpus = parallel::detectCores())
+install.packages("pak", repos = sprintf("https://r-lib.github.io/p/pak/stable/%s/%s/%s",
+                 .Platform$pkgType, R.Version()$os, R.Version()$arch))
+pak::pak("Breeding-Insight/Qploidy2", upgrade = FALSE)  # parallel; binaries where available
+' > install.log 2>&1 &
+# If pak fails: remotes::install_github("Breeding-Insight/Qploidy2", upgrade = "never")
 ```
 
-**Exception — large datasets.** With many samples and markers, standardization and the HMM can take long, and repeated runs become frustrating. In that case either:
-- do the first pass on a subset (e.g. 20–50 samples, including some of known ploidy; subset `data` before `standardize()`, or pass a vector to `sample_ids` in `hmm_estimate_CN_multi()`), then run everything once the settings look good; or
-- go through `references/diagnostics.md` before the full run.
+To wait for it, use one blocking loop: `until Rscript -e 'stopifnot(packageVersion("Qploidy2") >= "1.27.2")' 2>/dev/null; do sleep 15; done`. Don't use `sleep` alone.
 
-## Reference files (load only when needed)
+## 1. Run the analysis (one command)
+
+```sh
+Rscript <skill_dir>/scripts/run_qploidy.R data.vcf.gz 4 qploidy_out > qploidy_out.log 2>&1
+grep -v "^\s*|" qploidy_out.log | sed -n '/Samples by status/,$p'   # the report
+```
+
+Arguments: VCF, expected (or most frequent) ploidy, output folder, then two optional ones: `FALSE` to skip the second pass, and the minimum BAF markers per chromosome (default 50). The script reads the VCF and standardizes with every sample as reference. Each marker must first show all `ploidy + 1` dosage clusters (at least 3). If fewer than 50 BAF markers per chromosome remain on average, the script prints a line and re-runs the standardization with `ploidy` clusters, so one missing cluster is imputed. It does not do this for ploidy 2 or less. It runs the HMM with `cn_grid = (ploidy-2):(ploidy+2)` and masks calls with `CN_reliability < 0.5` and samples with mean `< 0.5`. It then re-standardizes with a reference that leaves out the aneuploid segments and failed samples, runs the HMM again, and writes:
+
+| File | Content |
+|---|---|
+| `samples.csv` | `status` (euploid / aneuploid / segmental / undetermined), mean `CN_reliability`, `rel_sample_baf`, median depth, het rate |
+| `CN_by_chromosome.csv` | `CN_mode`, `mean_CN_reliability`, `called_fraction` per sample × chromosome |
+| `karyotype.csv` | `ChrCN` and deviating segments with bp coordinates (`chr6:g.30804913_80096025x5`) |
+| `hmm_filtered.rds`, `hmm_unfiltered.rds` | `hmm_CN` objects for dosages, plots and export (Sections 3–4) |
+
+Expect about 1 min for ~200 samples × 3,000 markers. The settings are for sequencing data (`min.depth = 30`). For arrays, other inputs or more than a few thousand samples, write your own script from the calls in Section 5.
+
+## 2. Read the report and answer
+
+The report prints the count of samples by status, the undetermined samples, and every deviating chromosome or segment with its reliability.
+
+- **Euploid / aneuploid / segmental**: the calls passed the 0.5 cutoff. `CN_reliability` reads as the probability that a call is correct, so give it with each call. A **segment** that covers only part of a chromosome is an arm-level (segmental) change: report its coordinates, e.g. 85-192 chr6: 4 copies, then 5 from 30.8 Mb to the end. `ChrCN = NA` with a segment means less than half of the chromosome passed the filter. Report the segment, but say it is less certain.
+- **Undetermined** (mean `CN_reliability` < 0.5, or `NA` when the HMM gave no result): **ignore the HMM's CN for these samples**, often a whole-sample 6x or 2x. It is not evidence of another ploidy. `rel_sample_baf` ≈ 0 means the sample's allele ratios show no peaks where the baseline ploidy puts them. Explain the cause from the columns already printed:
+  - median depth well below the population → too few reads to resolve the peaks;
+  - normal depth with a higher het rate → likely a mixed or contaminated sample;
+  - otherwise → the baseline ploidy may differ.
+  Recommend re-genotyping or flow cytometry. Don't try to prove the cause unless the user asks (no BAF model selection, Mendelian or parental checks).
+- **Can all be treated as x-ploid?** Answer with the counts: euploid samples are safe; list the aneuploid and segmental ones (drop them, or drop only the affected chromosomes); undetermined samples have unknown ploidy.
+
+Go further only if:
+- **more than ~20% of samples are undetermined**: the problem is upstream (batch, wrong ploidy, standardization). Load `references/diagnostics.md`.
+- **calls outside ±2 of the ploidy** are plausible (mixed-ploidy population, haploids), or the data have sex chromosomes: load `references/hmm-options.md`.
+- **the user asks for figures**: load `references/plots.md`.
+
+## 3. Dosage calling
+
+```r
+final_res <- readRDS("qploidy_out/hmm_filtered.rds")
+dosages <- call_hmm_dosages(hmm_CN = final_res, n.cores = 2)
+export_VCF(dosages, file = "output_CN_dosages.vcf")  # GT = dosage, PMD = its probability
+```
+
+## 4. Export
+
+```r
+write_hmm_CN(final_res, prefix = "my_project")  # by_marker, by_window, params
+final_res <- read_hmm_CN("my_project_by_marker.csv.gz", "my_project_by_window.csv.gz",
+                         "my_project_params.rds")
+summ_sample <- summarize_cn_mode(final_res, level = "sample")
+```
+
+Batches for large outputs, full tables and MAPpoly export are in `references/export.md`.
+
+## 5. Writing your own script (arrays, other inputs, large data)
+
+Build `data`, `genos`, `genos.pos` with `qploidy2-input-prep`, then follow `scripts/run_qploidy.R`. The calls and their key arguments are:
+
+```r
+qploidy_std <- standardize(data = data, genos = genos, geno.pos = genos.pos,
+  ploidy.standardization = 4,   # known or predominant ploidy
+  threshold.n.clusters   = 5,   # ploidy + 1, at least 3 (see below)
+  threshold.missing.geno = 0.9,
+  min.depth = 30, max.depth = 1000,   # sequencing only; leave NULL for arrays
+  n.cores = 4, out_filename = "standardization.tsv.gz", verbose = FALSE)
+print(qploidy_std)   # filtering summary
+qploidy_std$filters[["n.markers.end"]]   # markers with BAF
+# Few BAF markers (< ~50 per chromosome) and ploidy > 2: re-run with
+# threshold.n.clusters = ploidy (4), which imputes one cluster. Never below 3.
+
+multi_esti <- hmm_estimate_CN_multi(qploidy_std, sample_ids = "all", n_cores = 4,
+                                    cn_grid = 2:6)   # narrowest range you expect
+filtered <- filter_hmm_CN(multi_esti, min_CN_reliability = 0.5,
+                          min_mean_reliability = 0.5)
+
+# Second pass: keep use_estimated_dosages = FALSE (default) and give no `genos`.
+# It reuses the original dosages; TRUE re-derives them from BAF and can drop most markers.
+re_std <- re_standardize(data = data, geno.pos = genos.pos, hmm_CN_multi = filtered,
+  ploidy.standardization = 4,
+  threshold.n.clusters = 4,   # same value used by standardize() above
+  threshold.missing.geno = 0.9,
+  min.depth = 30, max.depth = 1000, n.cores = 4, verbose = FALSE)
+
+count_types(filtered)                                # euploid / aneuploid / segmental
+summarize_cn_mode(filtered, level = "chromosome")    # CN + reliability per chromosome
+karyotype_notation(filtered)                         # segments with coordinates
+```
+
+- **Reference samples** are the samples in `genos`. They set the BAF cluster centres and the per-marker mean/SD of `R` behind the z-score. Use samples of known ploidy when you have them.
+- **`cn_grid`**: every extra state adds false positives. Include `0` (arrays only) or `1` only when nullisomy, haploids or LOH are expected.
+- **Known batches** (plates, extraction dates, library protocols): standardize each batch separately and merge with `merge_qploidy_datas()`.
+- **Large datasets**: do a first pass on 20–50 samples, or pass a vector of IDs to `sample_ids`. Print only summaries (never `by_window`, `by_marker` or `data` in full), and save objects with `saveRDS()` between steps.
+- **`filter_hmm_CN()` options**: a `min_CN_reliability` above 0.9 also removes depth-only calls, keeping only BAF-supported ones. `min_post_max` filters poor HMM fits.
+
+## Reference files (load only when Section 2 says so)
 
 | File | Load when |
 |---|---|
-| `references/diagnostics.md` | Mean `CN_reliability` < 0.5 for many samples, or low samples need explaining: meaning of the `rel_*` columns, raw data QC, batch effects, standardization tuning, BAF model selection, re-standardization, refining a single sample |
-| `references/plots.md` | The user asks for figures, legends, or visual inspection of samples: `plot_karyotype()`, `plot_cn_track()`, `compare_cn_track()`, `compare_cn_track_summary()` and how to interpret them |
-| `references/hmm-options.md` | Copy numbers outside the expected ploidy (CN 0/1), mixed-ploidy populations (`max_cn_dev`), sex chromosomes (`sex_system`, `sex_chr`), small contigs (`min_snps_per_window`), or the nQuack route for sequencing data |
-| `references/export.md` | Splitting large outputs into batches, karyotype notation, full tables, MAPpoly export |
-
-## Keep the output small
-
-A standard run needs only summaries, not logs or plots:
-- Write the analysis as an R script and run it with `Rscript`; print only summaries (`print(qploidy_std)`, `summary(mean_rel)`, `count_types()` printout, `head()` of small tables). Never print `by_window`, `by_marker`, or `data` in full.
-- Use `verbose = FALSE` in `standardize()` when its progress log is not needed; the filtering summary is still available with `print(qploidy_std)`.
-- Save objects (`saveRDS()`, `write_hmm_CN()`) so later steps don't re-run earlier ones.
-- Don't make or view plots in a standard run. If the user wants them, save them to files (`ggsave()`) and view only the few that are needed.
-
-## 1. Quick First Pass: Standardization + HMM
-
-```r
-library(Qploidy2)
-
-samples <- unique(data$SampleName)
-
-qploidy_std <- standardize(
-  data                   = data,
-  genos                  = genos,         # reference samples (known ploidy or all)
-  geno.pos               = geno.pos,
-  ploidy.standardization = 4,             # known or predominant ploidy
-  threshold.n.clusters   = 4,             # min dosage clusters per marker (max = ploidy+1)
-  threshold.missing.geno = 0.9,           # max missing fraction per marker
-  min.depth              = 30,            # for sequencing data
-  max.depth              = 600,
-  n.cores                = 2,
-  out_filename           = "standardization.tsv.gz",
-  verbose                = FALSE
-)
-print(qploidy_std)  # filtering summary
-
-multi_esti <- hmm_estimate_CN_multi(
-  qploidy_standarize_result = qploidy_std,
-  sample_ids                = "all",
-  n_cores                   = 2,
-  cn_grid                   = c(2, 3, 4, 5, 6)   # narrowest range you expect
-)
-saveRDS(multi_esti, "multi_esti.rds")
-```
-
-**Key standardization parameters:**
-
-| Argument | Guidance |
-|----------|----------|
-| `ploidy.standardization` | Set to known or most frequent ploidy |
-| `threshold.n.clusters` | Start with `ploidy+1`; relax (e.g. 4) if too many markers drop |
-
-**Reference samples:** only samples present in `genos` (after filtering) are used as reference — for BAF cluster centers and for the per-marker mean/SD of `R` behind the z-score. Every sample is then transformed against that reference, so z-scores are relative to the known-ploidy samples.
-
-**`cn_grid`:** use the narrowest range that covers the copy numbers you expect; every extra state adds false positives. Include `0` (arrays only) or `1` only when nullisomy, haploids or LOH are expected. For a mixed-ploidy population, sex chromosomes, or the nQuack route, see `references/hmm-options.md`.
-
-**Known batches** (plates, extraction dates, library protocols): standardize each batch separately and merge with `merge_qploidy_datas()`.
-
-Reload a saved standardization in a new session:
-
-```r
-qploidy_std <- read_qploidy_standardization("standardization.tsv.gz")
-```
-
-## 2. Check CN Reliability
-
-`CN_reliability` (column of `multi_esti$by_window`, 0–1) reads as the probability that a window's CN call is correct. **Suggested cutoff: 0.5** — for windows and for the per-sample mean. The scale does not depend on ploidy, so the same cutoff works across ploidies.
-
-```r
-bw <- multi_esti$by_window
-mean_rel <- tapply(bw$CN_reliability, bw$Sample, mean, na.rm = TRUE)
-summary(mean_rel)
-head(sort(mean_rel), 10)             # least reliable samples
-names(mean_rel)[mean_rel < 0.5]      # samples to inspect
-
-types_df <- count_types(multi_esti)  # min_mean_reliability = 0.5 by default
-types_df$low_reliability             # same samples, as listed by count_types()
-```
-
-How to proceed:
-- **Most samples ≥ 0.5** → continue with Section 3. The few low samples can be masked with `filter_hmm_CN(min_mean_reliability = 0.5)`, or inspected with `plot_cn_track()` if the user wants (`references/plots.md`).
-- **Many samples < 0.5, or mean reliability close to 0** → the problem is usually upstream (messy BAF, batch effect, wrong baseline ploidy, poor standardization settings). Load `references/diagnostics.md`.
-
-## 3. Filter by Quality Metrics
-
-```r
-multi_esti_filtered <- filter_hmm_CN(
-  multi_esti,
-  min_CN_reliability   = 0.5,   # suggested cutoff (default): probability-like score that the call is correct
-  min_post_max         = 0.6,   # raw HMM posterior threshold
-  min_mean_reliability = 0.5    # optional: mask whole samples with mean CN_reliability < 0.5
-)
-```
-
-- `min_CN_reliability = 0`: no filter. `0.5` (default, suggested) removes calls contradicted by BAF and failed samples. Above `0.9` (e.g. `0.95`) also removes depth-only calls, keeping only BAF-supported ones
-- `min_post_max`: useful when keeping z-score-only calls but filtering poor HMM fits
-- `min_mean_reliability` (default `NULL`): masks every window of samples whose mean `CN_reliability` (computed before this call's masking) is below the value, e.g. `0.5` to drop samples with a wrong baseline ploidy or messy BAF as a whole. `count_types()$low_reliability` lists the same samples without masking them
-
-## 4. Population Summary
-
-```r
-types_df <- count_types(multi_esti_filtered)
-types_df              # printout: counts of euploid / aneuploid / segmental samples
-types_df$aneuploid    # sample IDs per category; also $euploid, $segmental
-types_df$low_reliability
-```
-
-- Chromosomes with < `min_called_fraction` (default 0.5) of their span called (mostly masked by `filter_hmm_CN()`) are left unclassified, so a small kept segment doesn't make the whole chromosome aneuploid.
-- `types_df$by_cn` groups sample IDs by sample-level CN and category (e.g. `types_df$by_cn$\`4x\`$euploid`). With `sex_system`, `types_df$sex` lists `Sample`, `Sex`, `SexChr`.
-- Population plots (`compare_cn_track_summary()`, `compare_cn_track()`) are in `references/plots.md`.
-
-## 5. Dosage Calling
-
-```r
-final_res <- multi_esti_filtered
-dosages <- call_hmm_dosages(hmm_CN = final_res, n.cores = 2)
-```
-
-## 6. Export Results
-
-```r
-write_hmm_CN(final_res, prefix = "my_project")
-# Creates: my_project_by_marker.csv.gz, my_project_by_window.csv.gz, my_project_params.rds
-# Large datasets: max_samples_per_batch / batches (see references/export.md)
-
-final_res <- read_hmm_CN(
-  by_marker_file = "my_project_by_marker.csv.gz",
-  by_window_file = "my_project_by_window.csv.gz",
-  params_file    = "my_project_params.rds"
-)
-
-summ_chr    <- summarize_cn_mode(final_res, level = "chromosome")
-summ_sample <- summarize_cn_mode(final_res, level = "sample")
-# CN_mode is NA when less than min_called_fraction (default 0.5) of the
-# chromosome/sample span has a call; see the called_fraction column.
-write.csv(summ_chr,    "CN_by_chromosome.csv")
-write.csv(summ_sample, "CN_by_sample.csv")
-
-export_VCF(dosages, file = "output_CN_dosages.vcf")  # GT = dosage genotype, PMD = its probability
-```
-
-Karyotype notation, MAPpoly export and full tables: `references/export.md`. Interactive curation in GenoBrew: `references/plots.md`.
-
-## Quick Reference: Key Function Sequence
-
-```
-standardize()                       # standardize intensities (quick first pass)
-hmm_estimate_CN_multi()             # run HMM for all samples (narrow cn_grid)
-count_types()$low_reliability       # check CN_reliability: samples with mean < 0.5
-  -- only if reliability is low: references/diagnostics.md --
-  plot_raw(), pca_plot(), plot_geno_by_marker(), select_best_baf_model()
-  -> adjust settings, re-run standardize() + hmm_estimate_CN_multi()
-filter_hmm_CN()                     # quality filter (min_CN_reliability = 0.5)
-count_types()                       # summarize euploid/aneuploid/segmental
-call_hmm_dosages()                  # call per-locus dosages
-write_hmm_CN() / summarize_cn_mode() / export_VCF()   # export results
-plots on request: references/plots.md
-```
+| `references/diagnostics.md` | Many samples undetermined: the `rel_*` columns, raw data QC, batch effects, standardization tuning, BAF model selection, re-standardization |
+| `references/plots.md` | The user asks for figures: `plot_karyotype()`, `plot_cn_track()`, `compare_cn_track()`, `compare_cn_track_summary()` |
+| `references/hmm-options.md` | CN outside ploidy ± 2, CN 0/1, mixed ploidy (`max_cn_dev`), sex chromosomes, small contigs, nQuack route |
+| `references/export.md` | Output batches, karyotype notation details, full tables, MAPpoly export |

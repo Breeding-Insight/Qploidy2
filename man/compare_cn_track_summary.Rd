@@ -63,6 +63,9 @@ CN (ascending), chromosomes in columns.  Within each CN block samples are
 further sub-ordered as euploid -> aneuploid -> segmental.  Chromosomes whose
 windows carry mixed CN (segmental aneuploidy) are shown in purple; others
 use the same blue/gray/red palette as \code{\link{compare_cn_track}}.
-Strong black lines separate CN blocks; medium dashed lines separate
+Chromosomes whose main CN is 0 (windows stored with \code{CN_call} and
+\code{z} set to \code{NA}) are shown in black and classified as in
+\code{\link{count_types}}; chromosomes masked by \code{\link{filter_hmm_CN}}
+are left blank. Strong black lines separate CN blocks; medium dashed lines separate
 sub-blocks.  Sub-block labels appear to the right of the matrix.
 }
