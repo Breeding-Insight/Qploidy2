@@ -285,7 +285,7 @@ test_that("count_types and karyotype_notation leave mostly masked chromosomes un
   kn <- karyotype_notation(hmm, sample_name = "S1")
   expect_true(is.na(kn$ChrCN[kn$ChrID == "Chr1"]))
   expect_equal(kn$ChrCN[kn$ChrID != "Chr1"], c(4, 4))
-  expect_equal(kn$Segment[kn$ChrID == "Chr1"], "Chr1:g.1_100×6")
+  expect_equal(kn$Segment[kn$ChrID == "Chr1"], "Chr1:g.1_100x6")
   expect_equal(unique(kn$Ploidy), 4)
   kn0 <- karyotype_notation(hmm, sample_name = "S1", min_called_fraction = 0)
   expect_equal(kn0$ChrCN[kn0$ChrID == "Chr1"], 6)

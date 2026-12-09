@@ -2,11 +2,17 @@
 #
 # Usage:
 #   Rscript run_qploidy.R <file.vcf[.gz]> <ploidy> <out_dir> [restandardize]
+#                         [min_baf_per_chr]
 #
 #   ploidy         expected (or most frequent) ploidy of the population
 #   restandardize  TRUE (default): second pass whose reference leaves out the
 #                  aneuploid segments and failed samples of the first pass.
 #                  FALSE halves the run time (large datasets, first look).
+#   min_baf_per_chr  default 50. Standardization first requires all
+#                  ploidy + 1 dosage clusters per marker (at least 3). If
+#                  fewer BAF markers than this remain per chromosome on
+#                  average, it is re-run with ploidy clusters (one cluster
+#                  is imputed); not for ploidy 2 or less.
 #
 # Prints a short report and writes to <out_dir>:
 #   samples.csv           status, mean CN_reliability, rel_sample_baf,
@@ -27,6 +33,7 @@ vcf    <- args[1]
 ploidy <- as.integer(args[2])
 out    <- args[3]
 restd  <- if (length(args) >= 4) as.logical(args[4]) else TRUE
+min_baf_per_chr <- if (length(args) >= 5) as.numeric(args[5]) else 50
 cores  <- max(1L, parallel::detectCores() - 1L)
 dir.create(out, showWarnings = FALSE, recursive = TRUE)
 
@@ -44,7 +51,7 @@ if (anyNA(genos.pos$MarkerName)) {
 std_args <- list(
   data = data, geno.pos = genos.pos,
   ploidy.standardization = ploidy,
-  threshold.n.clusters   = ploidy,  # min dosage clusters per marker
+  threshold.n.clusters   = max(3L, ploidy + 1L),  # min dosage clusters
   threshold.missing.geno = 0.9,
   min.depth = 30, max.depth = 1000,
   n.cores = cores, verbose = FALSE
@@ -61,6 +68,15 @@ mask <- function(hmm) {
 
 # Pass 1: every sample is in the reference ----------------------------------
 std   <- do.call(standardize, c(std_args, list(genos = genos)))
+n_chr <- length(unique(genos.pos$Chromosome))
+baf_per_chr <- std$filters[["n.markers.end"]] / n_chr
+if (ploidy > 2 && baf_per_chr < min_baf_per_chr) {
+  cat(sprintf(paste0("Only %.0f BAF markers per chromosome with %d clusters:",
+                     " re-running with %d clusters.\n"),
+              baf_per_chr, std_args$threshold.n.clusters, ploidy))
+  std_args$threshold.n.clusters <- ploidy  # >= 3, since ploidy > 2
+  std <- do.call(standardize, c(std_args, list(genos = genos)))
+}
 print(std)
 hmm   <- run_hmm(std)
 final <- mask(hmm)

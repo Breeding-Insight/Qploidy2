@@ -43,13 +43,13 @@ Rscript <skill_dir>/scripts/run_qploidy.R data.vcf.gz 4 qploidy_out > qploidy_ou
 grep -v "^\s*|" qploidy_out.log | sed -n '/Samples by status/,$p'   # the report
 ```
 
-Arguments: VCF, expected (or most frequent) ploidy, output folder, and optionally `FALSE` to skip the second pass. The script reads the VCF and standardizes with every sample as reference. It runs the HMM with `cn_grid = (ploidy-2):(ploidy+2)` and masks calls with `CN_reliability < 0.5` and samples with mean `< 0.5`. It then re-standardizes with a reference that leaves out the aneuploid segments and failed samples, runs the HMM again, and writes:
+Arguments: VCF, expected (or most frequent) ploidy, output folder, then two optional ones: `FALSE` to skip the second pass, and the minimum BAF markers per chromosome (default 50). The script reads the VCF and standardizes with every sample as reference. Each marker must first show all `ploidy + 1` dosage clusters (at least 3). If fewer than 50 BAF markers per chromosome remain on average, the script prints a line and re-runs the standardization with `ploidy` clusters, so one missing cluster is imputed. It does not do this for ploidy 2 or less. It runs the HMM with `cn_grid = (ploidy-2):(ploidy+2)` and masks calls with `CN_reliability < 0.5` and samples with mean `< 0.5`. It then re-standardizes with a reference that leaves out the aneuploid segments and failed samples, runs the HMM again, and writes:
 
 | File | Content |
 |---|---|
 | `samples.csv` | `status` (euploid / aneuploid / segmental / undetermined), mean `CN_reliability`, `rel_sample_baf`, median depth, het rate |
 | `CN_by_chromosome.csv` | `CN_mode`, `mean_CN_reliability`, `called_fraction` per sample × chromosome |
-| `karyotype.csv` | `ChrCN` and deviating segments with bp coordinates (`chr6:g.30804913_80096025×5`) |
+| `karyotype.csv` | `ChrCN` and deviating segments with bp coordinates (`chr6:g.30804913_80096025x5`) |
 | `hmm_filtered.rds`, `hmm_unfiltered.rds` | `hmm_CN` objects for dosages, plots and export (Sections 3–4) |
 
 Expect about 1 min for ~200 samples × 3,000 markers. The settings are for sequencing data (`min.depth = 30`). For arrays, other inputs or more than a few thousand samples, write your own script from the calls in Section 5.
@@ -97,11 +97,14 @@ Build `data`, `genos`, `genos.pos` with `qploidy2-input-prep`, then follow `scri
 ```r
 qploidy_std <- standardize(data = data, genos = genos, geno.pos = genos.pos,
   ploidy.standardization = 4,   # known or predominant ploidy
-  threshold.n.clusters   = 4,   # start at ploidy + 1; relax if too many markers drop
+  threshold.n.clusters   = 5,   # ploidy + 1, at least 3 (see below)
   threshold.missing.geno = 0.9,
   min.depth = 30, max.depth = 1000,   # sequencing only; leave NULL for arrays
   n.cores = 4, out_filename = "standardization.tsv.gz", verbose = FALSE)
 print(qploidy_std)   # filtering summary
+qploidy_std$filters[["n.markers.end"]]   # markers with BAF
+# Few BAF markers (< ~50 per chromosome) and ploidy > 2: re-run with
+# threshold.n.clusters = ploidy (4), which imputes one cluster. Never below 3.
 
 multi_esti <- hmm_estimate_CN_multi(qploidy_std, sample_ids = "all", n_cores = 4,
                                     cn_grid = 2:6)   # narrowest range you expect
@@ -111,7 +114,9 @@ filtered <- filter_hmm_CN(multi_esti, min_CN_reliability = 0.5,
 # Second pass: keep use_estimated_dosages = FALSE (default) and give no `genos`.
 # It reuses the original dosages; TRUE re-derives them from BAF and can drop most markers.
 re_std <- re_standardize(data = data, geno.pos = genos.pos, hmm_CN_multi = filtered,
-  ploidy.standardization = 4, threshold.n.clusters = 4, threshold.missing.geno = 0.9,
+  ploidy.standardization = 4,
+  threshold.n.clusters = 4,   # same value used by standardize() above
+  threshold.missing.geno = 0.9,
   min.depth = 30, max.depth = 1000, n.cores = 4, verbose = FALSE)
 
 count_types(filtered)                                # euploid / aneuploid / segmental

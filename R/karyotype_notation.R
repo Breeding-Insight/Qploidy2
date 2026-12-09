@@ -285,7 +285,7 @@ karyotype_notation <- function(df, sample_name = NULL,
     mutate(
       ISCN_segment = case_when(
         seg_CN == dplyr::coalesce(ExpectedCN, as.integer(Chr_CN)) ~ NA_character_,
-        TRUE ~ paste0(Chr, ":g.", start, "_", end, "\u00d7", seg_CN)
+        TRUE ~ paste0(Chr, ":g.", start, "_", end, "x", seg_CN)
       )
     )
 

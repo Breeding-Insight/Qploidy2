@@ -71,7 +71,7 @@ test_that("karyotype_notation reports deviating segment in ISCN notation", {
   seg_row <- out[out$SampleName == "S1" & out$ChrID == "Chr01", ]
   expect_false(is.na(seg_row$Segment))
   # Should contain the chr name, genomic coordinates, and the copy number
-  expect_equal(seg_row$Segment, "Chr01:g.1e+06_5e+06×2")
+  expect_equal(seg_row$Segment, "Chr01:g.1e+06_5e+06x2")
 })
 
 test_that("karyotype_notation Segment is NA for unaffected chromosomes", {
@@ -94,7 +94,7 @@ test_that("karyotype_notation ignores missing CN calls by default", {
   out <- karyotype_notation(df)
   expect_equal(nrow(out), 6L)
   seg <- out$Segment[out$SampleName == "S1" & out$ChrID == "Chr01"]
-  expect_equal(seg, "Chr01:g.1e+06_5e+06×2")
+  expect_equal(seg, "Chr01:g.1e+06_5e+06x2")
   expect_true(all(is.na(out$Segment[out$SampleName == "S2"])))
   expect_true(is.na(out$ChrCN[out$SampleName == "S2" & out$ChrID == "Chr03"]))
 
@@ -490,7 +490,7 @@ test_that("segmental X is resolved with the Y depth evidence", {
   expect_true(unique(del$SexChrConsistent))
   expect_equal(unique(del$SexHetCN), 0L)
   expect_equal(del$ExpectedCN[del$ChrID == "ChrX"], 2L)
-  expect_match(del$Segment[del$ChrID == "ChrX"], "×1$")   # the deleted region
+  expect_match(del$Segment[del$ChrID == "ChrX"], "x1$")   # the deleted region
 
   # Y present, PAR 2, X 1 on one arm and 2 on the larger rest: XY male with a
   # partial X duplication (modal X = 2 alone would give "?")
@@ -499,7 +499,7 @@ test_that("segmental X is resolved with the Y depth evidence", {
   expect_equal(unique(dup$SexChr), "XY")
   expect_true(unique(dup$SexChrConsistent))
   expect_equal(dup$ExpectedCN[dup$ChrID == "ChrX"], 1L)
-  expect_match(dup$Segment[dup$ChrID == "ChrX"], "×2$")   # the duplicated region
+  expect_match(dup$Segment[dup$ChrID == "ChrX"], "x2$")   # the duplicated region
 
   # No X segment agrees with the depth evidence: still "?"
   expect_equal(unique(seg_x(3L, 1L, 2L, FALSE)$SexChr), "?")

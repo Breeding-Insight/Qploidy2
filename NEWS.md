@@ -1,3 +1,13 @@
+# Qploidy2 1.27.2
+
+* `karyotype_notation()` now writes the copy number in the `Segment` column after a plain `x` (`Chr01:g.1000000_5000000x2`) instead of the multiplication sign `×`, as the documentation already showed. Excel and other programs that do not read the CSV as UTF-8 displayed the `×` as `√ó`. Code that splits `Segment` on `×` needs to split on `x` instead.
+* The `qploidy2-analysis` agent skill now bundles a script, `scripts/run_qploidy.R`, that runs the whole analysis on a VCF with `GT` and `AD` fields in one command: `Rscript run_qploidy.R <vcf> <ploidy> <out_dir> [restandardize] [min_baf_per_chr]`. It standardizes, runs `hmm_estimate_CN_multi()` with `cn_grid = (ploidy - 2):(ploidy + 2)`, masks calls and samples with `CN_reliability` < 0.5, re-standardizes with a reference that leaves out aneuploid segments and failed samples, runs the HMM again, and prints a report. It writes `samples.csv` (status per sample), `CN_by_chromosome.csv`, `karyotype.csv` and the filtered and unfiltered `hmm_CN` objects. The skill now tells agents to use the script and answer from its report, so that a typical analysis takes about four steps. Settings are for sequencing data; for arrays, the skill still shows the individual calls.
+  * The script requires all `ploidy + 1` dosage clusters per marker (at least 3) in `standardize()`. When fewer than `min_baf_per_chr` (default 50) BAF markers per chromosome remain on average and the ploidy is above 2, it re-runs the standardization with `ploidy` clusters, which imputes one missing cluster, and prints a line saying so. The skill's manual workflow uses the same rule.
+  * `qploidy2-input-prep` now says that a VCF with `GT` and `AD` fields needs no preparation and points to the script.
+  * The skill's `re_standardize()` examples now keep `use_estimated_dosages = FALSE` (the default). `TRUE` re-derives dosages from the BAF, repeats errors of the first standardization and can drop most markers for missing data.
+  * The install instructions now install only the `Imports`, in the background, with `pak`.
+  * Installations made with earlier versions do not have the script; reinstall with `install_claude_skills(overwrite = TRUE)`.
+
 # Qploidy2 1.27.1
 
 * `hmm_estimate_CN()` (and `hmm_estimate_CN_multi()`, which calls it) now keeps a user-provided `exp_ploidy` in the second pass run by `rerun_overall_ploidy = TRUE` (the default). Before, the second pass ignored `exp_ploidy` and took the expected ploidy from the BAF model, also with `z_only = TRUE`, so results were centred on the BAF-selected ploidy (e.g. CN 4) whatever the user set. Results change only when `exp_ploidy` is given. The documentation of `rerun_overall_ploidy` now states its actual default, `TRUE`.
