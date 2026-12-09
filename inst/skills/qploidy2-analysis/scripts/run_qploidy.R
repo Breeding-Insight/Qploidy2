@@ -24,6 +24,9 @@
 #   hmm_unfiltered.rds    the same before filter_hmm_CN()
 
 suppressMessages(library(Qploidy2))
+if (packageVersion("Qploidy2") < "1.27.2")
+  stop("This script needs Qploidy2 >= 1.27.2 (installed: ",
+       packageVersion("Qploidy2"), "). Reinstall Qploidy2.")
 
 args <- commandArgs(trailingOnly = TRUE)
 if (length(args) < 3) {
@@ -67,9 +70,17 @@ mask <- function(hmm) {
 }
 
 # Pass 1: every sample is in the reference ----------------------------------
-std   <- do.call(standardize, c(std_args, list(genos = genos)))
+# No marker with all ploidy + 1 clusters makes standardize() stop: count it as
+# 0 BAF markers so the fallback below still runs (other errors still stop)
+std <- tryCatch(
+  do.call(standardize, c(std_args, list(genos = genos))),
+  error = function(e) {
+    if (ploidy > 2 && grepl("All markers were filtered", conditionMessage(e)))
+      return(NULL)
+    stop(e)
+  })
 n_chr <- length(unique(genos.pos$Chromosome))
-baf_per_chr <- std$filters[["n.markers.end"]] / n_chr
+baf_per_chr <- if (is.null(std)) 0 else std$filters[["n.markers.end"]] / n_chr
 if (ploidy > 2 && baf_per_chr < min_baf_per_chr) {
   cat(sprintf(paste0("Only %.0f BAF markers per chromosome with %d clusters:",
                      " re-running with %d clusters.\n"),
@@ -82,7 +93,14 @@ hmm   <- run_hmm(std)
 final <- mask(hmm)
 
 # Pass 2: reference = pass-1 calls at the baseline CN -----------------------
-if (restd) {
+# Needs dosages left at the baseline CN (re_standardize() stops otherwise, e.g.
+# when every sample failed the mean-reliability cutoff): else keep pass 1
+has_ref <- any(!is.na(final$by_marker$geno) & final$by_marker$CN_call %in% ploidy)
+if (restd && !has_ref) {
+  cat(sprintf(paste0("No calls at CN %d passed the filters: second pass",
+                     " skipped, reporting the first pass.\n"), ploidy))
+}
+if (restd && has_ref) {
   std   <- do.call(re_standardize, c(std_args, list(hmm_CN_multi = final)))
   hmm   <- run_hmm(std)
   final <- mask(hmm)
@@ -93,7 +111,8 @@ saveRDS(final, file.path(out, "hmm_filtered.rds"))
 # Per sample ----------------------------------------------------------------
 types <- count_types(final)
 bw    <- hmm$by_window  # before masking
-ids   <- sort(unique(bw$Sample))
+# Every input sample, so samples whose HMM fit failed are reported too
+ids   <- sort(unique(as.character(data$SampleName)))
 per_sample <- function(x, by) tapply(x, by, mean, na.rm = TRUE)[ids]
 smp <- data.frame(
   Sample              = ids,
@@ -105,10 +124,14 @@ smp <- data.frame(
                                    genos$SampleName),
   row.names = NULL
 )
-smp$status <- "euploid"
+# Undetermined unless count_types() classified it: failed HMM fits, samples
+# without a classified chromosome ($unclassified) and low reliability
+smp$status <- "undetermined"
+smp$status[smp$Sample %in% types$euploid]   <- "euploid"
 smp$status[smp$Sample %in% types$segmental] <- "segmental"
 smp$status[smp$Sample %in% types$aneuploid] <- "aneuploid"
-smp$status[smp$mean_CN_reliability < 0.5]   <- "undetermined"
+low_rel <- is.na(smp$mean_CN_reliability) | smp$mean_CN_reliability < 0.5
+smp$status[smp$Sample %in% types$unclassified | low_rel] <- "undetermined"
 smp <- smp[order(smp$status, smp$mean_CN_reliability), ]
 write.csv(smp, file.path(out, "samples.csv"), row.names = FALSE)
 
@@ -132,7 +155,8 @@ cat("\n== Samples by status ==\n")
 print(table(smp$status))
 cat("\nAll samples: median depth", median(smp$median_depth, na.rm = TRUE),
     "| median het rate", round(median(smp$het_rate, na.rm = TRUE), 3), "\n")
-cat("\n== Undetermined samples (mean CN_reliability < 0.5) ==\n")
+cat("\n== Undetermined samples (mean CN_reliability < 0.5, NA = no HMM",
+    "result, or no chromosome classified) ==\n")
 print(subset(smp, status == "undetermined"), digits = 3, row.names = FALSE)
 cat("\n== Deviating chromosomes and segments ==\n")
 print(dev, digits = 3, row.names = FALSE)

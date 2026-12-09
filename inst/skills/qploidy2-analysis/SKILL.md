@@ -19,10 +19,10 @@ Don't load `qploidy2-input-prep` for such a VCF: it is needed only for array fil
 ## 0. Setup
 
 ```sh
-Rscript -e 'packageVersion("Qploidy2")'   # 1.27.0 or newer: skip the install
+Rscript -e 'packageVersion("Qploidy2")'   # 1.27.2 or newer: skip the install
 ```
 
-If it is missing, install it **in the background** (it can take 5–20 min from source) and do step 2 meanwhile. Install only the `Imports`: never pass `dependencies = TRUE`, which also pulls in `Suggests` (plotly, testthat, rmarkdown…) and doubles the time.
+If it is missing or older than 1.27.2 (older versions re-standardize without leaving aneuploid segments out of the reference), install it **in the background** (it can take 5–20 min from source) and do step 2 meanwhile. Install only the `Imports`: never pass `dependencies = TRUE`, which also pulls in `Suggests` (plotly, testthat, rmarkdown…) and doubles the time.
 
 ```sh
 nohup Rscript -e '
@@ -34,7 +34,7 @@ pak::pak("Breeding-Insight/Qploidy2", upgrade = FALSE)  # parallel; binaries whe
 # If pak fails: remotes::install_github("Breeding-Insight/Qploidy2", upgrade = "never")
 ```
 
-To wait for it, use one blocking loop: `until Rscript -e 'library(Qploidy2)' 2>/dev/null; do sleep 15; done`. Don't use `sleep` alone.
+To wait for it, use one blocking loop: `until Rscript -e 'stopifnot(packageVersion("Qploidy2") >= "1.27.2")' 2>/dev/null; do sleep 15; done`. Don't use `sleep` alone.
 
 ## 1. Run the analysis (one command)
 
@@ -59,7 +59,7 @@ Expect about 1 min for ~200 samples × 3,000 markers. The settings are for seque
 The report prints the count of samples by status, the undetermined samples, and every deviating chromosome or segment with its reliability.
 
 - **Euploid / aneuploid / segmental**: the calls passed the 0.5 cutoff. `CN_reliability` reads as the probability that a call is correct, so give it with each call. A **segment** that covers only part of a chromosome is an arm-level (segmental) change: report its coordinates, e.g. 85-192 chr6: 4 copies, then 5 from 30.8 Mb to the end. `ChrCN = NA` with a segment means less than half of the chromosome passed the filter. Report the segment, but say it is less certain.
-- **Undetermined** (mean `CN_reliability` < 0.5): **ignore the HMM's CN for these samples**, often a whole-sample 6x or 2x. It is not evidence of another ploidy. `rel_sample_baf` ≈ 0 means the sample's allele ratios show no peaks where the baseline ploidy puts them. Explain the cause from the columns already printed:
+- **Undetermined** (mean `CN_reliability` < 0.5, or `NA` when the HMM gave no result): **ignore the HMM's CN for these samples**, often a whole-sample 6x or 2x. It is not evidence of another ploidy. `rel_sample_baf` ≈ 0 means the sample's allele ratios show no peaks where the baseline ploidy puts them. Explain the cause from the columns already printed:
   - median depth well below the population → too few reads to resolve the peaks;
   - normal depth with a higher het rate → likely a mixed or contaminated sample;
   - otherwise → the baseline ploidy may differ.

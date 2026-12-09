@@ -279,7 +279,11 @@ test_that("count_types and karyotype_notation leave mostly masked chromosomes un
   # a sample where no chromosome has enough calls is not classified
   hmm_all <- hmm
   hmm_all$by_window <- bw[bw$Sample == "S1" & bw$Chr == "Chr1", ]
-  expect_length(unlist(count_types(hmm_all)[c("euploid", "aneuploid", "segmental")]), 0)
+  ct_all <- count_types(hmm_all)
+  expect_length(unlist(ct_all[c("euploid", "aneuploid", "segmental")]), 0)
+  expect_equal(ct_all$unclassified, "S1")
+  expect_output(print(ct_all), "Unclassified samples: 1")
+  expect_length(ct$unclassified, 0)
 
   # karyotype_notation: no ChrCN for Chr1, but the CN 6 segment is reported
   kn <- karyotype_notation(hmm, sample_name = "S1")
@@ -290,6 +294,21 @@ test_that("count_types and karyotype_notation leave mostly masked chromosomes un
   kn0 <- karyotype_notation(hmm, sample_name = "S1", min_called_fraction = 0)
   expect_equal(kn0$ChrCN[kn0$ChrID == "Chr1"], 6)
   expect_error(karyotype_notation(hmm, min_called_fraction = NA), "between 0 and 1")
+})
+
+test_that("count_types lists samples whose HMM fit failed as unclassified", {
+  # S3 failed in hmm_estimate_CN_multi(): no windows, NULL entry in params_samples
+  bw <- data.frame(Sample = rep(c("S1", "S2"), each = 2), Chr = "Chr1",
+                   WindowID = 1:2, Start = c(1, 101), End = c(100, 200),
+                   CN_call = 4, CN_reliability = 0.9)
+  hmm <- structure(list(by_window = bw,
+                        params_samples = list(S1 = list(), S2 = list(), S3 = NULL)),
+                   class = "hmm_CN")
+  ct <- count_types(hmm)
+  expect_setequal(ct$euploid, c("S1", "S2"))
+  expect_equal(ct$unclassified, "S3")
+  # samplesID filter applies to unclassified samples too
+  expect_length(count_types(hmm, samplesID = c("S1", "S2"))$unclassified, 0)
 })
 
 test_that("count_types and compare_cn_track_summary count CN 0 windows", {
